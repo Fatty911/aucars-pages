@@ -173,6 +173,7 @@ const brands = {
   XPENG:'小鹏', ZEEKR:'极氪'
 };
 const meanings = {
+  EREV:'增程', Other:'其他',
   'Kia Australia':'起亚澳大利亚', Standard:'标配', 'Not fitted':'未配备', Detailed:'详细参数', Summary:'基础参数',
   MHEV:'48V 轻混', Sedan:'三厢轿车', Hatchback:'两厢车', MacPherson:'麦弗逊', 'Multi-link':'多连杆',
   'Torsion beam':'扭力梁', '5MT':'5 速手动','4AT':'4 速自动','8AT':'8 速自动','6AT':'6 速自动',
@@ -251,6 +252,19 @@ const groups = [
 const definitions = [
   ['make',0,'Make','品牌'], ['model',0,'Model','车系'], ['trim',0,'Variant','车型版本'],
   ['grade',0,'Grade','配置等级'],
+  ['accel_s',2,'0–100 km/h (s)','百公里加速（秒）',1],
+  ['top_kmh',2,'Top speed (km/h)','最高车速（公里/时）',1],
+  ['drag_cd',6,'Drag coefficient (Cd)','风阻系数',1],
+  ['turn_radius_m',7,'Turning radius (m)','转弯半径（米）',1],
+  ['rear_steer',7,'Rear-wheel steering','后轮转向'],
+  ['city_noa',8,'Urban navigation assist','NOA 城市领航'],
+  ['app_control',9,'Remote app control','手机远程控制'],
+  ['phone_key',9,'Bluetooth or UWB key','手机蓝牙或 UWB 钥匙'],
+  ['mirror_memory',9,'Mirror memory','外后视镜记忆'],
+  ['sentry',4,'Sentry mode','哨兵模式'],
+  ['pressure_display',7,'Tyre pressure display','胎压显示'],
+  ['flat_front',10,'Fold-flat front seats','前排座椅放平'],
+  ['bev_heat_pump',10,'Heat pump on BEVs','纯电车型需热泵空调'],
   ['isofix',4,'ISOFIX anchors','ISOFIX 儿童座椅接口'],
   ['knee_airbag',4,'Driver knee airbag','驾驶员膝部气囊'],
   ['multi_brake',4,'Multi-collision braking','二次碰撞制动'],
@@ -375,6 +389,72 @@ const definitions = [
   ['source',5,'Data source','数据来源'], ['sources',5,'Source count','参数来源数',1]
 ].map(([key,group,en,zh,number]) => ({key,group,en,zh,number:!!number}));
 const byKey = Object.fromEntries(definitions.map(f => [f.key, f]));
+// Keep the Chinese catalogue's condition IDs, section order and enabled
+// defaults. Prices here are whole Australian dollars, never drive-away estimates.
+const coreSections = [
+  ['performance','Performance & range','性能/续航'],
+  ['smart','Key equipment','核心配置'],
+  ['comfort','Comfort & convenience','舒适/便利']
+];
+const coreRules = [
+  ['energy_type','powertrain',0,'choice',['BEV']],
+  ['vehicle_length','length_mm',0,'range',['','5000'],false],
+  ['vehicle_height','height_mm',0,'range',['','1500']],
+  ['curb_weight','kerb_kg',0,'range',['','2200']],
+  ['msrp','msrp',0,'range',['','70000']],
+  ['zero_to_hundred','accel_s',0,'range',['0','7']],
+  ['ev_range','range_km',0,'range',['150','']],
+  ['top_speed','top_kmh',0,'range',['180','']],
+  ['drag_coefficient','drag_cd',0,'range',['','0.25']],
+  ['drive_mode','drivetrain',1,'choice',[],false],
+  ['rear_wheel_steering','rear_steer',1,'feature',null,false],
+  ['turning_radius','turn_radius_m',1,'range',['','5.5']],
+  ['city_navigation','city_noa',1],
+  ['remote_start','remote_start',1],
+  ['remote_control','app_control',1],
+  ['bluetooth_key','phone_key',1],
+  ['seat_memory','driver_memory',1],
+  ['mirror_memory','mirror_memory',1],
+  ['sentry_mode','sentry',1],
+  ['tire_pressure_display','pressure_display',1],
+  ['front_seat_flat','flat_front',2,'feature',null,false],
+  ['rain_sensor_wiper','rain_sensor',2],
+  ['auto_headlight','auto_lights',2],
+  ['bev_heat_pump','bev_heat_pump',2]
+].map(([id,key,section,kind='feature',values,enabled=true]) => ({id,key,section,kind,values,enabled}));
+const coreByKey = new Map(coreRules.map(c => [c.key,c]));
+
+function coreRule(c) {
+  if (c.kind === 'range') return {op:'range',min:c.values[0],max:c.values[1],core:true};
+  return {op:'any',values:c.kind === 'choice' ? [...c.values] : ['Standard'],core:true};
+}
+function initialConditions() {
+  return Object.fromEntries(coreRules.filter(c => c.enabled).map(c => [c.key,coreRule(c)]));
+}
+function applicable(item, key) {
+  const power = item.values.powertrain;
+  if (!power.length) return true;
+  if (key === 'bev_heat_pump') return power.includes('BEV');
+  if (key === 'range_km') return power.some(v => ['BEV','PHEV','EREV'].includes(v));
+  return true;
+}
+function assess(item, rules) {
+  const pending = [];
+  for (const [key,rule] of rules) {
+    if (rule.core && coreByKey.has(key)) {
+      if (!applicable(item,key)) continue;
+      const values = item.values[key];
+      if (!values.length) {
+        pending.push(key);
+        continue;
+      }
+      // Mixed reports must not hide explicit negative evidence.
+      if (rule.op === 'any' && !values.every(v => rule.values.includes(v))) return null;
+    }
+    if (!filterField(item,key,rule)) return null;
+  }
+  return pending;
+}
 const options = {
   any:['Any selected','任选其一'], range:['Range','范围'], contains:['Contains','包含'],
   excludes:['Does not contain','不包含'], equals:['Equals','等于'], present:['Has value','有有效值'],
@@ -398,6 +478,9 @@ function entries(row, key, catalogue) {
     if (key === 'msrp') return s.price_basis === 'msrp_excl_on_roads' ? s.price_aud : [];
     if (key === 'drive') return ['drive_away','drive_away_estimate'].includes(s.price_basis) ? s.price_aud : [];
     if (key === 'key_types') return keyMembers(s.key_types);
+    if (key === 'phone_key' && s.phone_key === undefined) {
+      return keyMembers(s.key_types).some(v => /^(Bluetooth|UWB digital) key$/i.test(v)) ? 'Standard' : [];
+    }
     return s[key];
   }).filter(valid));
 }
@@ -448,9 +531,13 @@ function subsetFleet(item, filters) {
 function findRows(source, config) {
   const terms = norm(config.q).split(/\s+/);
   const rules = Object.entries(config.filters);
-  const filtered = source.map(item => subsetFleet(item, config.filters)).filter(item => item &&
-    terms.every(term => item.search.includes(term)) &&
-    rules.every(([k,r]) => filterField(item,k,r)));
+  const filtered = [];
+  for (const original of source) {
+    const item = subsetFleet(original,config.filters);
+    if (!item || !terms.every(term => item.search.includes(term))) continue;
+    const pending = assess(item,rules);
+    if (pending) filtered.push({...item,pending});
+  }
   return CarsCore.sortRows(filtered,config.order,item => item.values.sources[0] || 0,(a,b,level) => {
     const x = a.values[level.field][0], y = b.values[level.field][0];
     if (!valid(x) || !valid(y)) return Number(!valid(x))-Number(!valid(y));
@@ -468,7 +555,7 @@ function findRows(source, config) {
   },'sources');
 }
 function defaults(fleet) {
-  return {q:'',filters:{}, order:fleet ? [{field:'total',dir:'desc'}] : [{field:'count',dir:'desc'},{field:'make',dir:'asc'}],
+  return {q:'',filters:fleet ? {} : initialConditions(), order:fleet ? [{field:'total',dir:'desc'}] : [{field:'count',dir:'desc'},{field:'make',dir:'asc'}],
     columns:fleet ? ['make','model','fuels','total'] : ['trim','powertrain','seats','fuel_l_100km','range_km','price_aud']};
 }
 function initView(fleet) {
@@ -495,7 +582,7 @@ function update(key, rule) {
   limit = 50;
   render();
 }
-function bindRange(box, f) {
+function bindRange(box, f, core=false) {
   const rule = state.filters[f.key];
   const wrap = element('div');
   wrap.className = 'bounds';
@@ -508,11 +595,13 @@ function bindRange(box, f) {
     el.placeholder = i ? plain('Max','最高') : plain('Min','最低');
     el.setAttribute('aria-label', plain(f.en + (i?' maximum':' minimum'), f.zh + (i?'上限':'下限')));
     el.value = rule?.op === 'range' ? rule[side] : '';
+    if (core && f.key === 'accel_s') el.max = '10';
     el.dataset.bound = f.key + '-' + side;
     el.oninput = () => {
+      if (el.max && Number(el.value) > Number(el.max)) el.value = el.max;
       for (const other of document.querySelectorAll('[data-bound="'+el.dataset.bound+'"]')) other.value = el.value;
       const [min,max] = inputs.map(input => input.value);
-      update(f.key, min || max ? {op:'range',min,max} : null);
+      update(f.key, min || max ? {op:'range',min,max,core} : null);
     };
     return el;
   });
@@ -520,11 +609,11 @@ function bindRange(box, f) {
   box.append(wrap);
 }
 function isChosen(key, v) { return state.filters[key]?.values?.includes(v) || false; }
-function choice(f,v) {
+function choice(f,v,core=false) {
   const el = button(...words(f.key,v),() => {
     const items = new Set(state.filters[f.key]?.values || []);
     if (items.has(v)) items.delete(v); else items.add(v);
-    update(f.key,items.size ? {op:'any',values:[...items]} : null);
+    update(f.key,items.size ? {op:'any',values:[...items],core} : null);
   },isChosen(f.key,v));
   el.className = 'choice';
   el.dataset.choice = f.key;
@@ -539,7 +628,7 @@ function quick() {
     if (!fields.includes(f)) continue;
     const block = element('div');
     block.append(bi('span',f.en,f.zh));
-    bindRange(block,f);
+    bindRange(block,f,view === 'specs');
     $('#ranges').append(block);
   }
   for (const key of view === 'specs' ? ['powertrain','coverage','body'] : ['fuels','built']) {
@@ -547,10 +636,73 @@ function quick() {
     if (!fields.includes(f)) continue;
     const line = element('div');
     line.className = 'quickline';
-    line.append(bi('strong',f.en,f.zh),...f.choices.map(v => choice(f,v)));
+    const values = key === 'powertrain' ? uniq(['BEV','EREV','PHEV','HEV','MHEV','Petrol','Diesel','Other',...f.choices]) : f.choices;
+    line.append(bi('strong',f.en,f.zh),...values.map(v => choice(f,v,key === 'powertrain')));
     $('#common').append(line);
   }
 }
+
+function buildCorePanel() {
+  const panel = $('#core-panel');
+  panel.hidden = view !== 'specs';
+  if (panel.hidden) return;
+  label($('#clear-filters'),'Clear filters','清空筛选条件');
+  label($('#core-note'),'Unknown core specs stay in the results. Open a model to see what needs checking.',
+    '核心条件缺失时保留车型，点击车型名可查看待核实项。');
+  const body = $('#core-groups');
+  body.replaceChildren();
+  for (const [i,[id,en,zh]] of coreSections.entries()) {
+    const group = element('section');
+    group.className = 'condition-group';
+    const heading = bi('h3',en,zh);
+    heading.id = 'core-' + id;
+    group.setAttribute('aria-labelledby',heading.id);
+    group.append(heading);
+    for (const c of coreRules.filter(c => c.section === i)) {
+      const f = byKey[c.key];
+      const block = element('div');
+      block.className = 'core-rule';
+      if (c.kind === 'choice') {
+        block.append(bi('strong',f.en,f.zh));
+        const choices = c.key === 'powertrain'
+          ? uniq(['BEV','EREV','PHEV','HEV','MHEV','Petrol','Diesel','Other',...(f.choices || [])])
+          : uniq(['AWD','FWD','RWD',...(f.choices || [])]);
+        const buttons = element('div');
+        buttons.className = 'core-choices';
+        for (const v of choices) buttons.append(choice(f,v,true));
+        block.append(buttons);
+      } else {
+        const toggle = element('input');
+        toggle.type = 'checkbox';
+        toggle.dataset.condition = c.key;
+        toggle.onchange = () => update(c.key,toggle.checked ? coreRule(c) : null);
+        const caption = element('label');
+        caption.append(toggle,bi('span',f.en,f.zh));
+        block.append(caption);
+        if (c.kind === 'range') bindRange(block,f,true);
+        if (!fields.includes(f)) block.append(bi('span','No reports','暂无数据'));
+      }
+      group.append(block);
+    }
+    body.append(group);
+  }
+}
+function updateCorePanel() {
+  if (view !== 'specs') return;
+  const active = coreRules.filter(c => state.filters[c.key]?.core);
+  label($('#core-title'),'Core filters · '+active.length+' / '+coreRules.length,
+    '核心条件 · 已启用 '+active.length+' 项');
+  for (const el of document.querySelectorAll('[data-condition]')) {
+    el.checked = !!state.filters[el.dataset.condition]?.core;
+  }
+}
+function clearFilters() {
+  state.q = '';
+  state.filters = {};
+  limit = 50;
+  redraw();
+}
+
 
 function menu(items, value, title, change) {
   const el = element('select');
@@ -761,6 +913,7 @@ function tools() {
   }
 }
 function drawTags() {
+  updateCorePanel();
   const tags = $('#tags');
   tags.replaceChildren();
   for (const el of document.querySelectorAll('[data-choice]')) {
@@ -768,6 +921,7 @@ function drawTags() {
   }
   for (const el of document.querySelectorAll('[data-field]')) el.classList.toggle('used',!!state.filters[el.dataset.field]);
   for (const [key,rule] of Object.entries(state.filters)) {
+    if (rule.core) continue;
     const f = byKey[key];
     function text(i) {
       if (rule.op === 'any') return rule.values.map(v => {
@@ -855,6 +1009,16 @@ function openSheet(variant) {
     const source = evidence(data,obs);
     box.append(linkFor(source.name,source.url));
   }
+  const pending = assess(indexRow(variant,data),Object.entries(state.filters)) || [];
+  if (pending.length) {
+    const note = element('div');
+    note.className = 'pending-notice';
+    note.append(bi('h3','Needs verification · '+pending.length,'待核实 · '+pending.length+' 项'));
+    const list = element('div');
+    for (const key of pending) list.append(bi('span',byKey[key].en,byKey[key].zh));
+    note.append(list);
+    box.append(note);
+  }
   for (const [group, items] of detailGroups()) {
     const grid = element('dl');
     for (const f of items) {
@@ -902,6 +1066,11 @@ function tableValue(item,key) {
     const hint = bi('span',n+' specs  ›', n+' 项参数');
     hint.className = 'spec-link';
     open.append(hint);
+    if (item.pending?.length) {
+      const pending = bi('span', item.pending.length+' to verify',item.pending.length+' 项待核实');
+      pending.className = 'pending-flag';
+      open.append(pending);
+    }
     cell.append(open);
     return cell;
   }
@@ -971,11 +1140,13 @@ function render() {
     return tr;
   }));
   const count = fmt(matches.length);
+  const pendingCount = fleet ? 0 : matches.filter(item => item.pending.length).length;
   const sum = fleet && fmt(matches.reduce((n,item) => n+item.row.total,0));
   const en = fleet ? count + (matches.length === 1 ? ' model' : ' models') + ' · ' + sum + ' registered vehicles'
     : count + (matches.length === 1 ? ' variant' : ' variants') + ' · ' + selected.size + ' of 3 selected';
   const zh = fleet ? count+' 个车系 · '+sum+' 辆在册车辆' : count+' 个版本 · 已选 '+selected.size+' / 3 个对比';
-  label($('#status'),(data.demo ? 'Demo · ' : '')+en,(data.demo ? '演示 · ' : '')+zh);
+  label($('#status'),(data.demo ? 'Demo · ' : '')+en+(pendingCount ? ' · '+pendingCount+' need verification' : ''),
+    (data.demo ? '演示 · ' : '')+zh+(pendingCount ? ' · '+pendingCount+' 个版本有待核实项' : ''));
   $('#empty').hidden = !!matches.length;
   $('#more').hidden = matches.length <= limit;
   comparison();
@@ -1021,13 +1192,14 @@ function redraw() {
   label($('#search-label'),'Search','搜索');
   $('#search').value = state.q;
   $('#search').placeholder = fleet ? plain('Make / model','品牌 / 车系') : plain('Model / trim','车型 / 版本');
-  label($('#reset'),'Reset','重置');
+  label($('#reset'),...(fleet ? ['Reset','重置'] : ['Restore defaults','恢复默认筛选']));
   label($('#clear'),'Clear comparison','清空对比');
   label($('#comparison-title'),'Selected variants','已选车型');
   label($('#more'),'Show more','显示更多');
   label($('#empty'),'No matches. Remove a filter or reset your search.','没有符合条件的车辆。可移除条件或重置筛选。');
   $('#vehicles').setAttribute('aria-label',fleet ? plain('Registered cars','在册车辆') : plain('Vehicle variants','车型版本'));
   quick();
+  buildCorePanel();
   tools();
   render();
   sources();
@@ -1059,6 +1231,12 @@ function setup(catalogue) {
   $('#search').oninput = e => { state.q = e.target.value; limit = 50; render(); };
   $('#more').onclick = () => { limit += 50; render(); };
   $('#reset').onclick = resetView;
+  $('#clear-filters').onclick = clearFilters;
+  $('#core-title').onclick = () => {
+    const groups = $('#core-groups');
+    groups.hidden = !groups.hidden;
+    $('#core-title').setAttribute('aria-expanded',String(!groups.hidden));
+  };
   $('#clear').onclick = () => { selected.clear(); render(); };
   switchView('specs');
   $('#filters').hidden = false;
