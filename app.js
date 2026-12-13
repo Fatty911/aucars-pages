@@ -173,6 +173,10 @@ const brands = {
   XPENG:'小鹏', ZEEKR:'极氪'
 };
 const meanings = {
+  'Kia Australia':'起亚澳大利亚', Standard:'标配', 'Not fitted':'未配备', Detailed:'详细参数', Summary:'基础参数',
+  MHEV:'48V 轻混', Sedan:'三厢轿车', Hatchback:'两厢车', MacPherson:'麦弗逊', 'Multi-link':'多连杆',
+  'Torsion beam':'扭力梁', '5MT':'5 速手动','4AT':'4 速自动','8AT':'8 速自动','6AT':'6 速自动',
+  '8DCT':'8 速双离合','6DCT':'6 速双离合','7DCT':'7 速双离合', CVT:'无级变速',
   BEV:'纯电动', PHEV:'插电混动', HEV:'油电混动', 'BEV/FCEV':'纯电动或燃料电池',
   Diesel:'柴油', Petrol:'汽油', 'Other / Dual fuel':'其他或双燃料', Electric:'纯电动', Hybrid:'混动',
   'Small Car':'小型车', 'Medium Car':'中型车', 'Large Car':'大型车', 'Small SUV':'小型 SUV',
@@ -240,10 +244,104 @@ function scopeOf(specs, field) {
 // An empty field stays out of the picker until a feed actually reports it.
 const groups = [
   ['Vehicle','车型'], ['Price','价格'], ['Performance','动力与能耗'],
-  ['Charging','充电'], ['Safety & equipment','安全与配置'], ['Registration & sources','登记与来源']
+  ['Charging','充电'], ['Safety & equipment','安全与配置'], ['Registration & sources','登记与来源'],
+  ['Dimensions & capacity','车身与空间'], ['Chassis & tyres','底盘与轮胎'], ['Driver assistance','驾驶辅助'],
+  ['Exterior & access','外观与进出'], ['Seats & climate','座椅与空调'], ['Cabin technology','座舱与多媒体']
 ];
 const definitions = [
   ['make',0,'Make','品牌'], ['model',0,'Model','车系'], ['trim',0,'Variant','车型版本'],
+  ['grade',0,'Grade','配置等级'],
+  ['coverage',0,'Specification coverage','参数完整度'],
+  ['count',0,'Reported fields','已收录参数数',1],
+  ['length_mm',6,'Length (mm)','车长（毫米）',1],
+  ['width_mm',6,'Width (mm)','车宽（毫米）',1],
+  ['height_mm',6,'Height (mm)','车高（毫米）',1],
+  ['wheelbase_mm',6,'Wheelbase (mm)','轴距（毫米）',1],
+  ['clearance_mm',6,'Clearance (mm)','最小离地间隙（毫米）',1],
+  ['boot_l',6,'Boot, all seats up (L)','常规行李厢（升）',1],
+  ['boot_folded_l',6,'Boot, rear seats down (L)','后排放倒容积（升）',1],
+  ['boot_five_l',6,'Boot, five seats up (L)','五座状态行李厢（升）',1],
+  ['tare_kg',6,'Tare (kg)','空车质量（千克）',1],
+  ['kerb_kg',6,'Kerb weight (kg)','整备质量（千克）',1],
+  ['max_kerb_kg',6,'Max kerb weight (kg)','最大整备质量（千克）',1],
+  ['gvm_kg',6,'Gross vehicle mass (kg)','最大允许总质量（千克）',1],
+  ['braked_kg',6,'Braked towing (kg)','带制动拖挂（千克）',1],
+  ['unbraked_kg',6,'Unbraked towing (kg)','无制动拖挂（千克）',1],
+  ['displacement_cc',2,'Displacement (cc)','发动机排量（毫升）',1],
+  ['cylinders',2,'Cylinders','气缸数',1],
+  ['bore_mm',2,'Bore (mm)','缸径（毫米）',1],
+  ['stroke_mm',2,'Stroke (mm)','活塞行程（毫米）',1],
+  ['compression',2,'Compression ratio','压缩比',1],
+  ['engine_kw',2,'Engine power (kW)','发动机功率（千瓦）',1],
+  ['torque_nm',2,'Engine torque (Nm)','发动机扭矩（牛米）',1],
+  ['motor_kw',2,'Motor power (kW)','主电机功率（千瓦）',1],
+  ['motor_nm',2,'Motor torque (Nm)','主电机扭矩（牛米）',1],
+  ['rear_motor_kw',2,'Rear motor (kW)','后电机功率（千瓦）',1],
+  ['rear_motor_nm',2,'Rear motor (Nm)','后电机扭矩（牛米）',1],
+  ['system_kw',2,'System power (kW)','系统综合功率（千瓦）',1],
+  ['system_nm',2,'System torque (Nm)','系统综合扭矩（牛米）',1],
+  ['battery_v',2,'Battery (V)','电池电压（伏）',1],
+  ['tank_l',2,'Fuel tank (L)','油箱容积（升）',1],
+  ['urban_l',2,'Urban (L/100 km)','市区百公里油耗（升）',1],
+  ['extra_l',2,'Extra-urban (L/100 km)','市郊百公里油耗（升）',1],
+  ['co2',2,'CO₂ (g/km)','每公里二氧化碳（克）',1],
+  ['front_axle',7,'Front suspension','前悬架'],
+  ['rear_axle',7,'Rear suspension','后悬架'],
+  ['front_disc',7,'Front discs (mm)','前制动盘直径（毫米）',1],
+  ['rear_disc',7,'Rear discs (mm)','后制动盘直径（毫米）',1],
+  ['tyre_mm',7,'Tyre width (mm)','轮胎宽度（毫米）',1],
+  ['profile_pct',7,'Tyre profile (%)','轮胎扁平比（%）',1],
+  ['wheel_in',7,'Wheel size (in)','轮毂尺寸（英寸）',1],
+  ['tpms',7,'Tyre pressure monitor','胎压监测'],
+  ['auto_hold',7,'Auto hold with EPB','电子驻车及自动驻车'],
+  ['abs',4,'ABS','防抱死制动'],
+  ['esc',4,'Stability control','车身稳定控制'],
+  ['child_lock',4,'Child locks','儿童锁'],
+  ['front_airbags',4,'Front airbags','前排正面气囊'],
+  ['side_airbags',4,'Front side airbags','前排侧气囊'],
+  ['curtain',4,'Curtain airbags','侧气帘'],
+  ['centre_airbag',4,'Centre airbag','前排中央气囊'],
+  ['aeb',8,'Emergency braking','主动刹车'],
+  ['lane_keep',8,'Lane keeping','车道保持辅助'],
+  ['lane_follow',8,'Lane following','车道跟随辅助'],
+  ['blind_assist',8,'Blind spot collision assist','盲区防碰撞辅助'],
+  ['blind_camera',8,'Blind spot camera','盲区影像'],
+  ['rear_cross',8,'Rear cross traffic assist','后方横向来车辅助'],
+  ['reverse_brake',8,'Reverse braking assist','倒车防碰撞辅助'],
+  ['around_camera',8,'Surround view','360° 全景影像'],
+  ['rear_camera',8,'Reversing camera','倒车影像'],
+  ['parking_sensors',8,'Parking sensors','驻车雷达'],
+  ['speed_assist',8,'Speed limit assist','限速辅助'],
+  ['adaptive_cruise',8,'Adaptive cruise control','自适应巡航'],
+  ['fatigue_alert',8,'Driver attention alert','疲劳驾驶提醒'],
+  ['exit_warning',8,'Safe exit assist','开门安全辅助'],
+  ['remote_park',8,'Remote parking','遥控泊车'],
+  ['high_beam',9,'Auto high beam','自动远光灯'],
+  ['auto_lights',9,'Automatic headlights','自动大灯'],
+  ['rain_sensor',9,'Rain-sensing wipers','感应雨刷'],
+  ['smart_key',9,'Smart key & push start','智能钥匙及一键启动'],
+  ['remote_lock',9,'Remote locking','遥控门锁'],
+  ['roof_glass',9,'Panoramic sunroof','全景天窗'],
+  ['powered_boot',9,'Powered tailgate','电动尾门'],
+  ['sliding_doors',9,'Powered sliding doors','电动侧滑门'],
+  ['day_lights',9,'LED running lights','LED 日间行车灯'],
+  ['fog_led',9,'LED front fog lamps','LED 前雾灯'],
+  ['privacy_glass',9,'Privacy glass','隐私玻璃'],
+  ['driver_electric',10,'Power driver seat','主驾电动调节'],
+  ['driver_memory',10,'Seat memory','座椅记忆'],
+  ['heated_front',10,'Heated front seats','前排座椅加热'],
+  ['heated_rear',10,'Heated rear seats','后排座椅加热'],
+  ['cooled_front',10,'Ventilated front seats','前排座椅通风'],
+  ['heated_wheel',10,'Heated steering wheel','方向盘加热'],
+  ['dual_climate',10,'Dual-zone climate control','双区自动空调'],
+  ['rear_vents',10,'Rear air vents','后排出风口'],
+  ['hud',11,'Head-up display','抬头显示'],
+  ['wireless_charging',11,'Wireless phone charging','手机无线充电'],
+  ['carplay',11,'Wireless CarPlay','无线苹果 CarPlay'],
+  ['android',11,'Wireless Android Auto','无线安卓 Auto'],
+  ['dab',11,'Digital radio','数字广播'],
+  ['navigation',11,'Built-in navigation','车载导航'],
+  ['speakers',11,'Speakers','扬声器数量',1],
   ['body',0,'Body','车身类型'], ['model_year',0,'Model year','年款',1], ['seats',0,'Seats','座位数',1],
   ['msrp',1,'MSRP (AUD)','指导价（澳元）',1], ['drive',1,'Drive-away (AUD)','落地价含预估（澳元）',1],
   ['price_basis',1,'Price basis','价格口径'], ['price_location',1,'Price location','报价地区'],
@@ -278,6 +376,8 @@ function entries(row, key, catalogue) {
     if (key === 'total') return [row.total];
     return [];
   }
+  if (key === 'count') return [fieldCount(row)];
+  if (key === 'coverage') return [fieldCount(row) >= 45 ? 'Detailed' : 'Summary'];
   if (key === 'registrations') return [row.registrations?.count].filter(valid);
   if (key === 'trim' || key === 'model_year') return [row[key]].filter(valid);
   if (key === 'sources') return [uniq(row.observations.map(o => o.source)).length];
@@ -288,6 +388,9 @@ function entries(row, key, catalogue) {
     if (key === 'key_types') return keyMembers(s.key_types);
     return s[key];
   }).filter(valid));
+}
+function fieldCount(row) {
+  return uniq(row.observations.flatMap(o => Object.keys(o.specs).filter(k => valid(o.specs[k])))).length;
 }
 function indexRow(row, catalogue) {
   const values = {}, search = [];
@@ -353,8 +456,8 @@ function findRows(source, config) {
   },'sources');
 }
 function defaults(fleet) {
-  return {q:'',filters:{}, order:[fleet ? {field:'total',dir:'desc'} : {field:'msrp',dir:'asc'}],
-    columns:fleet ? ['make','model','fuels','total'] : ['trim','body','powertrain','range_km','price_aud']};
+  return {q:'',filters:{}, order:fleet ? [{field:'total',dir:'desc'}] : [{field:'count',dir:'desc'},{field:'make',dir:'asc'}],
+    columns:fleet ? ['make','model','fuels','total'] : ['trim','powertrain','seats','fuel_l_100km','range_km','price_aud']};
 }
 function initView(fleet) {
   const indexed = (fleet ? data.fleet : data.variants).map(row => indexRow(row,data));
@@ -427,7 +530,7 @@ function quick() {
     bindRange(block,f);
     $('#ranges').append(block);
   }
-  for (const key of view === 'specs' ? ['powertrain','body'] : ['fuels','built']) {
+  for (const key of view === 'specs' ? ['powertrain','coverage','body'] : ['fuels','built']) {
     const f = byKey[key];
     if (!fields.includes(f)) continue;
     const line = element('div');
@@ -691,6 +794,13 @@ function report(specs, key) {
   }
   return words(key,value);
 }
+function evidence(catalogue, obs) {
+  const source = catalogue.sources[obs.source];
+  if (obs.source === 'kia' && /^[a-z0-9-]+$/.test(obs.series || '')) {
+    return {name:source.name, url:'https://www.kia.com/au/cars/' + obs.series + '/features.html'};
+  }
+  return source;
+}
 function specCell(catalogue, variant, field) {
   const cell = element('td'), list = element('ul');
   const facts = variant.observations.filter(obs => valid(obs.specs[field]));
@@ -703,7 +813,7 @@ function specCell(catalogue, variant, field) {
   }
   for (const obs of facts) {
     const [en,zh] = report(obs.specs,field);
-    const {name,url} = catalogue.sources[obs.source];
+    const {name,url} = evidence(catalogue,obs);
     const li = element('li');
     li.append((lang === 'zh' && zh ? zh : en) + ' · ',linkFor(name,url));
     if (lang === 'both' && zh && en !== zh) li.append(element('small',zh));
@@ -714,6 +824,41 @@ function specCell(catalogue, variant, field) {
   else cell.textContent = '—';
   return cell;
 }
+const groupOrder = [0,1,6,2,3,7,4,8,9,10,11,5];
+function detailGroups() {
+  return groupOrder.map(index => {
+    const items = fields.filter(f => f.group === index && ![
+      'trim','make','model','coverage','count','msrp','drive','price_basis','price_location','source','sources'
+    ].includes(f.key));
+    if (index === 1) items.push(price);
+    return [groups[index], items];
+  });
+}
+function openSheet(variant) {
+  const box = $('#sheet-body');
+  label($('#sheet-title'),...names(variant));
+  label($('#close-sheet'),'Close','关闭');
+  box.replaceChildren();
+  for (const obs of variant.observations) {
+    const source = evidence(data,obs);
+    box.append(linkFor(source.name,source.url));
+  }
+  for (const [group, items] of detailGroups()) {
+    const grid = element('dl');
+    for (const f of items) {
+      const parts = variant.observations.filter(o => valid(o.specs[f.key])).map(o => report(o.specs,f.key));
+      if (f.key === 'model_year' && variant.model_year) parts.push([String(variant.model_year)]);
+      if (f.key === 'registrations' && variant.registrations) parts.push([fmt(variant.registrations.count) + ' · ' + variant.registrations.fuel]);
+      if (!parts.length) continue;
+      const dd = element('dd');
+      for (const pair of parts) dd.append(bi('div',...pair));
+      grid.append(bi('dt',f.en,f.zh),dd);
+    }
+    if (grid.childElementCount) box.append(bi('h3',...group),grid);
+  }
+  $('#sheet').showModal();
+  $('#sheet').scrollTop = 0;
+}
 function comparison() {
   const variants = data.variants.filter(v => selected.has(v.id));
   $('#comparison').hidden = $('#clear').hidden = view === 'fleet' || !variants.length;
@@ -721,8 +866,7 @@ function comparison() {
   const head = element('thead'), header = element('tr'), body = element('tbody');
   header.append(bi('th','Specification','参数'),...variants.map(v => bi('th',...names(v))));
   head.append(header);
-  for (const f of [...fields,price]) {
-    if (['trim','model','make','msrp','drive','price_basis','price_location','source','sources'].includes(f.key)) continue;
+  for (const f of detailGroups().flatMap(([,items]) => items)) {
     if (!variants.some(row => f === price ? row.observations.some(o => valid(o.specs.price_aud)) : entries(row,f.key,data).length)) continue;
     const tr = element('tr');
     tr.append(bi('th',f.en,f.zh));
@@ -739,7 +883,14 @@ function comparison() {
 function tableValue(item,key) {
   const row = item.row;
   if (key === 'trim') {
-    const cell = bi('th',...names(row));
+    const cell = element('th');
+    const open = button(...names(row),() => openSheet(row));
+    open.className = 'variant-link';
+    const n = fieldCount(row);
+    const hint = bi('span',n+' specs  ›', n+' 项参数');
+    hint.className = 'spec-link';
+    open.append(hint);
+    cell.append(open);
     return cell;
   }
   if (key === 'price_aud') {
@@ -820,7 +971,10 @@ function render() {
 function sources() {
   const box = $('#sources');
   box.replaceChildren(bi('h2','Data sources','数据来源'));
-  const {aaa,bitre} = data.sources;
+  const {aaa,bitre,kia} = data.sources;
+  if (kia) box.append(linkFor(kia.name,kia.url),bi('p',
+    'Australian MY2026 and MY2027 grade specifications. Equipment varies by trim. Select a variant to view its specifications and source. Missing values have no verified entry.',
+    '澳洲 2026 和 2027 年款分版本参数。点击车型名称查看已核实的参数和来源。缺失值表示暂无记录。'));
   if (!aaa || !bitre) {
     box.append(...Object.values(data.sources).map(s => linkFor(s.name,s.url)));
     return;
@@ -850,8 +1004,8 @@ function redraw() {
   if (data.fleet) label($('#scope'),...(fleet
     ? ['BITRE · '+data.sources.bitre.observed+' · Passenger cars built since 2022.',
       '截至 2026 年 1 月 31 日，统计 2022 年起制造的在册乘用车。']
-    : ['AAA EV Index · '+data.period+' · Battery electric and plug-in hybrid cars. Range test cycles may differ.',
-      '澳大利亚汽车协会 2026 年第三季度纯电动与插电混动车型，续航测试工况可能不同。']));
+    : ['Detailed Kia specifications and AAA EV Index summaries. Select a variant to see its equipment.',
+      '起亚澳洲版详细配置及 AAA 新能源简表。点击车型名查看参数，可按详细程度筛选。']));
   label($('#search-label'),'Search','搜索');
   $('#search').value = state.q;
   $('#search').placeholder = fleet ? plain('Make / model','品牌 / 车系') : plain('Model / trim','车型 / 版本');
@@ -888,6 +1042,7 @@ function setup(catalogue) {
     redraw();
   };
   $('#specs-view').onclick = () => switchView('specs');
+  $('#close-sheet').onclick = () => $('#sheet').close();
   $('#fleet-view').onclick = () => switchView('fleet');
   $('#search').oninput = e => { state.q = e.target.value; limit = 50; render(); };
   $('#more').onclick = () => { limit += 50; render(); };

@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AU Cars · Australian car specs and registrations · 澳洲汽车参数与登记</title>
-  <meta name="description" content="Compare Australian vehicle variants by price, range, charging and ANCAP rating. 按价格、续航、充电和安全评级筛选澳洲车型。">
+  <meta name="description" content="Compare Australian car dimensions, engines, economy, comfort and driver assistance across petrol, diesel, hybrid and electric cars. 澳洲汽车参数与配置筛选。">
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=2">
-  <script defer src="app.js?v=2"></script>
+  <link rel="stylesheet" href="styles.css?v=3">
+  <script defer src="app.js?v=3"></script>
 </head>
 <body>
   <header><div class="wrap mast">
@@ -47,6 +47,10 @@
     </table></div>
     <p id="empty" hidden></p>
     <button id="more" hidden></button>
+    <dialog id="sheet" aria-labelledby="sheet-title">
+      <div class="sheet-top"><h2 id="sheet-title"></h2><button id="close-sheet"></button></div>
+      <div id="sheet-body"></div>
+    </dialog>
     <footer id="sources"></footer>
   </main>
 </body>

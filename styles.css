@@ -105,6 +105,24 @@ footer { margin-top:2.4rem; padding:1.6rem 0 3rem; border-top:1px solid var(--bo
 footer p { max-width:90ch; margin:.55rem 0 1rem; }
 footer small { font-size:.87em; }
 .mobile {display:none;}
+.variant-link { padding:0; text-align:left; border:none; background:none; color:var(--accent); }
+.variant-link:hover { text-decoration:underline; text-underline-offset:3px; }
+.spec-link { font-size:.8rem; display:block; margin-top:.38rem; font-weight:500; }
+.spec-link small { display:inline; margin-left:.5rem; }
+#vehicles th { white-space:normal; }
+#sheet { border:none; padding:0; width:min(90vw,45rem); max-height:85dvh; border-radius:1rem; color:var(--ink); }
+#sheet::backdrop { background:#102f2ca1; }
+.sheet-top { position:sticky; top:0; background:var(--forest); padding:1rem; color:white; display:flex; align-items:center; justify-content:space-between; gap:.7rem; }
+.sheet-top h2 {margin:0;font-size:1rem;}
+.sheet-top small {color:inherit;}
+#close-sheet {color:var(--ink);flex:none;}
+#close-sheet small {color:var(--hint);}
+#sheet-body {padding:1rem;}
+#sheet-body h3 { margin:1rem 0 0; background:var(--mint); padding:.6rem; }
+#sheet-body dl { display:grid; grid-template-columns:55% 45%; margin:0; font-size:.9rem; }
+#sheet-body dt, #sheet-body dd { border-bottom:1px solid var(--border); padding:.58rem; margin:0; overflow-wrap:anywhere; }
+#sheet-body dd { font-weight:600; }
+body:has(dialog[open]) { overflow:hidden; }
 @media(max-width:950px) {
   .quick { grid-template-columns:1fr 1fr auto; }
   .find { grid-column:1/-1; }
