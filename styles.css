@@ -1,0 +1,35 @@
+:root {
+  color: #172827;
+  background: #f4f7f6;
+  font: 100%/1.5 system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+header { background: #132e2a; color: #edf9f5; padding: 1rem max(1.25rem, calc((100vw - 70rem) / 2)); display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+header strong { letter-spacing: .12em; }
+main { max-width: 72.5rem; margin: auto; padding: 2rem 1.25rem; }
+h1 { margin: 0 0 1.5rem; font-size: clamp(2rem, 5vw, 3.5rem); line-height: 1.1; letter-spacing: -.045em; }
+h2 { margin: 0 0 .7rem; font-size: 1.25rem; }
+.filters { display: flex; gap: 1rem; flex-wrap: wrap; }
+.filters label { display: grid; gap: .3rem; font-weight: 600; min-width: 10rem; max-width: 100%; }
+.filters label:first-child { flex: 1; }
+#key-filter { margin: 1.15rem 0 0; padding: 0; min-width: 0; border: none; }
+#key-filter legend { padding: 0; font-weight: 600; }
+#key-options { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: .35rem; }
+#key-options label { display: flex; align-items: center; gap: .35rem; min-height: 2rem; cursor: pointer; }
+#key-options input { margin: 0; }
+input, select, button { font: inherit; }
+input[type=search], input[type=number], select, button { min-width: 0; min-height: 2.75rem; padding: .45rem .7rem; color: inherit; background: #fff; border: 1px solid #79958e; border-radius: .35rem; }
+.conflict { color: #91380e; display: block; font-size: .9rem; }
+select { appearance: none; padding-right: 2rem; background: #fff linear-gradient(45deg, transparent 48%, #19534a 52%) calc(100% - .9rem) center / .45rem .45rem no-repeat; }
+input[type=checkbox] { inline-size: 1.2rem; block-size: 1.2rem; accent-color: #19534a; }
+a { color: #19534a; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; background: #fff; text-align: left; }
+th, td { border-bottom: 1px solid #c9d9d4; padding: .7rem .8rem; vertical-align: top; }
+thead th { background: #e4efeb; }
+td ul { margin: 0; padding: 0; list-style: none; }
+td li + li { margin-top: .4rem; }
+#comparison { margin-bottom: 1.4rem; }
+#compare-table th, #compare-table td { min-width: 8rem; }
+#more { margin-top: .9rem; }

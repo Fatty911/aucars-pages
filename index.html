@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AU Cars · Compare car specs</title>
+  <meta name="description" content="Compare Australian-market car specifications by model year and trim.">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header><strong>AU CARS</strong><span>Australian vehicle catalogue</span></header>
+  <main>
+    <h1>Compare car specs</h1>
+    <div class="filters" role="search">
+      <label>Search <input id="search" type="search" placeholder="Make, model or trim"></label>
+      <label>Model year <select id="year"><option value="">All years</option></select></label>
+      <label>Max MSRP (AUD) <input id="budget" type="number" min="0" step="any" placeholder="Any price"></label>
+      <label>Sort by <select id="order">
+        <option value="name">Make and model</option>
+        <option value="sources">Most sources</option>
+        <option value="year">Newest first</option>
+      </select></label>
+    </div>
+    <fieldset id="key-filter" hidden>
+      <legend>Key types · match any</legend>
+      <div id="key-options"></div>
+    </fieldset>
+    <p id="status" role="status">Loading vehicle specs…</p>
+    <section id="comparison" hidden aria-labelledby="comparison-title">
+      <h2 id="comparison-title">Selected variants</h2>
+      <div class="scroll"><table id="compare-table" aria-labelledby="comparison-title"></table></div>
+    </section>
+    <div class="scroll"><table aria-label="Vehicle variants">
+      <thead><tr><th scope="col">Compare</th><th scope="col">Variant</th><th scope="col">Model year</th><th scope="col">Powertrain</th><th scope="col">Price (AUD)</th></tr></thead>
+      <tbody id="results"></tbody>
+    </table></div>
+    <button id="more" type="button" hidden>Show more</button>
+  </main>
+</body>
+</html>
