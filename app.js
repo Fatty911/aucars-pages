@@ -119,7 +119,10 @@ const uniq = values => [...new Set(values)];
 const valid = value => value !== undefined && value !== null && value !== '';
 const selected = new Set();
 let lang = 'both';
-let data, rows, fields, state, view = 'specs', activeTool = '', activeField = '', limit = 50;
+let data, rows, fields, state, view = 'specs', mode = 'center', limit = 30;
+let page=1, pageSize=100, allRows=false, collapsed=false, activeCategory='', mobile;
+let matches=[], modelGroups=[];
+const expanded=new Set();
 const views = {};
 
 function element(tag, text) {
@@ -391,11 +394,6 @@ const definitions = [
 const byKey = Object.fromEntries(definitions.map(f => [f.key, f]));
 // Keep the Chinese catalogue's condition IDs, section order and enabled
 // defaults. Prices here are whole Australian dollars, never drive-away estimates.
-const coreSections = [
-  ['performance','Performance & range','性能/续航'],
-  ['smart','Key equipment','核心配置'],
-  ['comfort','Comfort & convenience','舒适/便利']
-];
 const coreRules = [
   ['energy_type','powertrain',0,'choice',['BEV']],
   ['vehicle_length','length_mm',0,'range',['','5000'],false],
@@ -554,45 +552,260 @@ function findRows(source, config) {
     return level.dir === 'asc' ? delta : -delta;
   },'sources');
 }
+// Match the public crawl_cars page hierarchy, retaining AU field names and units.
+const hierarchy = [
+  ['Basic information','基本信息',[
+    ['Vehicle identity','车型身份','trim make model model_year grade body seats coverage count source sources'],
+    ['Pricing','价格与销售','msrp drive price_basis price_location']]],
+  ['Powertrain','动力参数',[
+    ['Acceleration','加速性能','accel_s'],['Range','续航里程','range_km test_cycle'],
+    ['Top speed','最高车速','top_kmh'],['Energy type','动力与能源','powertrain'],
+    ['Engine','发动机','displacement_cc cylinders bore_mm stroke_mm compression engine_kw torque_nm'],
+    ['Motors & output','电机及系统功率','power_kw motor_kw motor_nm rear_motor_kw rear_motor_nm system_kw system_nm battery_kwh battery_v'],
+    ['Efficiency','能耗与排放','fuel_l_100km urban_l extra_l tank_l co2 energy_kwh_100km'],
+    ['Charging','充电','minutes window from_pct to_pct charger_kw charger_v added_km charge']]],
+  ['Driver assistance','辅助/操控',[
+    ['Intelligent driving','智能驾驶','city_noa adaptive_cruise lane_keep lane_follow blind_assist blind_detect speed_assist fatigue_alert cabin_camera'],
+    ['Safety & braking','安全与制动辅助','sentry pressure_display tpms aeb abs esc multi_brake rear_cross reverse_brake exit_warning child_lock isofix front_airbags side_airbags curtain centre_airbag knee_airbag'],
+    ['Parking','泊车辅助','parking_sensors side_sensors around_camera blind_camera rear_camera remote_park'],
+    ['Crash testing','碰撞测试','rating stars rating_year van_score safety']]],
+  ['Exterior & security','外部/防盗',[
+    ['Remote access','远程 / 钥匙','remote_start app_control phone_key smart_key remote_lock key_types'],
+    ['Body & equipment','车身与外部配置','length_mm height_mm kerb_kg drag_cd width_mm wheelbase_mm clearance_mm tare_kg max_kerb_kg gvm_kg braked_kg unbraked_kg powered_boot sliding_doors sunroof roof_glass']]],
+  ['Seats','座椅',[
+    ['Seat memory','座椅记忆','driver_memory'],['Seats & space','座椅与空间','flat_front driver_electric passenger_electric heated_front heated_rear cooled_front boot_l boot_five_l boot_folded_l']]],
+  ['Lighting','灯光',[['Exterior lights','灯光功能','auto_lights high_beam day_lights fog_led']]],
+  ['Glass & mirrors','玻璃/视镜',[
+    ['Mirrors','后视镜','mirror_memory heated_mirror'],['Wipers','雨刷','rain_sensor'],['Glazing','车窗','privacy_glass sun_blinds']]],
+  ['Chassis','底盘与操控',[
+    ['Driving & braking','行驶与制动','drivetrain rear_steer turn_radius_m transmission front_axle rear_axle front_disc rear_disc auto_hold'],
+    ['Wheels & tyres','车轮与轮胎','tyre_mm profile_pct wheel_in']]],
+  ['Interior & comfort','内饰与舒适',[
+    ['Climate control','空调与空气','bev_heat_pump dual_climate rear_climate rear_vents heated_wheel'],
+    ['Cabin & media','座舱与多媒体','hud wireless_charging carplay android dab navigation speakers']]],
+  ['Registrations','在册车辆',[
+    ['Fleet composition','登记统计','built fuels registrations total']]]
+];
+const paths = new Map();
+for (const [en,zh,parts] of hierarchy) {
+  for (const [sub,cn,keys] of parts) {
+    for (const key of keys.split(' ')) paths.set(key, [[en,zh],[sub,cn]]);
+  }
+}
+const price = {key:'price_aud',en:'Price (AUD)',zh:'价格（澳元）'};
+const basicColumns = ['trim','powertrain','drivetrain','length_mm','height_mm','kerb_kg','msrp','drive','price_basis',
+  'model_year','seats','body','transmission','displacement_cc','engine_kw','torque_nm','system_kw','fuel_l_100km',
+  'range_km','battery_kwh','energy_kwh_100km','minutes','window','charger_kw','safety','wheelbase_mm','boot_l',
+  'around_camera','adaptive_cruise','heated_front','cooled_front','driver_memory','rain_sensor','auto_lights','source','registrations'];
 function defaults(fleet) {
-  return {q:'',filters:fleet ? {} : initialConditions(), order:fleet ? [{field:'total',dir:'desc'}] : [{field:'count',dir:'desc'},{field:'make',dir:'asc'}],
-    columns:fleet ? ['make','model','fuels','total'] : ['trim','powertrain','seats','fuel_l_100km','range_km','price_aud']};
+  return {q:'',filters:fleet ? {} : initialConditions(),order:[fleet ? {field:'total',dir:'desc'} : {field:'msrp',dir:'asc'}],
+    columns:fleet ? ['make','model','built','fuels','total'] : [...basicColumns],
+    cardOrder:fleet ? 'total:desc' : 'msrp:asc'};
 }
 function initView(fleet) {
   const indexed = (fleet ? data.fleet : data.variants).map(row => indexRow(row,data));
-  const visible = definitions.filter(f => indexed.some(item => item.values[f.key].length));
+  const visible = [...paths.keys()].map(k => byKey[k]).filter(f => f && indexed.some(item => item.values[f.key].length));
   const choices = {};
   for (const f of visible) {
     const all = indexed.flatMap(item => item.values[f.key]);
     choices[f.key] = uniq(all).sort((a,b) => f.number ? a-b : String(a).localeCompare(String(b),'en-AU',{numeric:true}));
   }
   const initial = defaults(fleet);
-  if (!fleet && !visible.includes(byKey.msrp)) initial.order = [{field:'make',dir:'asc'}];
+  if (!fleet && !visible.includes(byKey.msrp)) {
+    initial.order = [{field:'make',dir:'asc'}];
+    initial.cardOrder = 'model:asc';
+  }
   return {indexed, visible, initial, choices, config:structuredClone(initial)};
 }
+const ui = (id,...pair) => label($('#'+id),...pair);
+function part(tag,cls,...text) {
+  const node = text.length ? bi(tag,...text) : element(tag);
+  node.className = cls;
+  return node;
+}
+function action(cls,en,zh,click) {
+  const b = button(en,zh,click);
+  b.className = cls;
+  return b;
+}
+function segment(node,on) {
+  node.setAttribute('aria-pressed',String(on));
+  node.classList.toggle('active',on);
+}
+function optionsFor(select, list, chosen) {
+  select.replaceChildren(...list.map(([value,en,zh]) => new Option(plain(en,zh),value)));
+  if (chosen !== undefined) select.value = chosen;
+}
+function startOver() {
+  limit = 30;
+  page = 1;
+}
 function resetView() {
-  const v = views[view];
-  state = v.config = structuredClone(v.initial);
-  limit = 50;
+  state = views[view].config = structuredClone(views[view].initial);
+  startOver();
   redraw();
 }
-function update(key, rule) {
+function clearFilters() {
+  state.q = '';
+  state.filters = {};
+  startOver();
+  redraw();
+}
+function update(key,rule) {
   if (rule) state.filters[key] = rule;
   else delete state.filters[key];
-  limit = 50;
+  startOver();
   render();
+}
+function filterText(key,rule,i) {
+  const f = byKey[key];
+  const name = i ? f.zh : f.en;
+  if (rule.op === 'any') {
+    if (rule.core && coreByKey.get(key)?.kind === 'feature') return name;
+    return name+' '+rule.values.map(v => words(key,v)[i] || words(key,v)[0]).join(' / ');
+  }
+  if (rule.op === 'range') {
+    const lo = rule.min, hi = rule.max;
+    return name+' '+(lo && Number(lo) !== 0 && hi ? lo+' – '+hi : hi ? '≤'+hi : '≥'+lo);
+  }
+  return name+' '+options[rule.op][i]+' '+(rule.value || '');
+}
+function tag(key,rule) {
+  const pair = [0,1].map(i => filterText(key,rule,i));
+  const b = button(...pair,() => {delete state.filters[key];startOver();redraw();});
+  b.title = plain('Remove filter','移除条件');
+  return b;
+}
+function conditionOptions() {
+  if (view === 'fleet') return [
+    ['make','Make','品牌',[['fuels','Fuel','动力类型',['fuels']],['built','Year built','制造年份',['built']],['total','Registrations','在册数量',['total']]]]
+  ];
+  return hierarchy.map(([en,zh,parts],i) => [
+    String(i),en,zh,parts.map(([e,z,keys]) => [keys.split(' ')[0],e,z,keys.split(' ').filter(k=>coreByKey.has(k))])
+      .filter(p=>p[3].length)
+  ]).filter(g=>g[3].length);
+}
+function conditionItem(key) {
+  const f = byKey[key];
+  const c = coreByKey.get(key) || {kind:f.number?'range':'choice'};
+  const item = part('div','center-condition-item');
+  item.dataset.conditionType = c.kind;
+  if (c.kind === 'choice') {
+    const block = part('div','center-choice-options');
+    const values = key === 'powertrain' ? uniq(['BEV','EREV','PHEV','HEV','MHEV','Petrol','Diesel','Other',...(f.choices || [])])
+      : key === 'drivetrain' ? uniq(['AWD','FWD','RWD',...(f.choices || [])]) : f.choices;
+    for (const value of values) {
+      const cell = element('label');
+      const cb = element('input');
+      cb.type = 'checkbox';
+      cb.dataset.choice = key;
+      cb.choiceValue = value;
+      cb.onchange = () => {
+        const items = new Set(state.filters[key]?.values || []);
+        if (cb.checked) items.add(value); else items.delete(value);
+        update(key,items.size ? {op:'any',values:[...items],core:view==='specs'} : null);
+      };
+      cell.append(cb,bi('span',...words(key,value)));
+      block.append(cell);
+    }
+    item.append(block);
+    return item;
+  }
+  const toggle = element('input');
+  toggle.type = 'checkbox';
+  toggle.dataset.condition = key;
+  toggle.onchange = () => update(key,toggle.checked ? (key === 'total' ? {op:'range',min:'1',max:''} : coreRule(c)) : null);
+  const caption = part('label',c.kind==='range'?'center-range-label':'');
+  caption.append(toggle,bi('span',f.en,f.zh));
+  item.append(caption);
+  if (c.kind==='range') bindRange(item,f,view==='specs');
+  return item;
+}
+function renderCenterFilters() {
+  const container = $('#centerConditionList');
+  container.replaceChildren();
+  const cats = conditionOptions();
+  const compact = mobile.matches;
+  let pane = container;
+  if (!cats.some(([id])=>id===activeCategory)) activeCategory = cats[0][0];
+  if (compact) {
+    const layout = part('div','mobile-filter-layout');
+    const rail = part('nav','major-category-rail');
+    rail.setAttribute('aria-label',plain('Categories','筛选分类'));
+    for (const [id,en,zh,sections] of cats) {
+      const ctl = action('major-category-button','','',()=>{
+        activeCategory = id;
+        renderCenterFilters();
+        syncConditions();
+        $('#mobile-panel').focus({preventScroll:true});
+      });
+      ctl.setAttribute('aria-controls','mobile-panel');
+      segment(ctl,id===activeCategory);
+      const badge = part('span','major-category-badge');
+      badge.keys = sections.flatMap(p=>p[3]);
+      ctl.append(part('span','major-category-label',en,zh),badge);
+      rail.append(ctl);
+    }
+    pane = part('div','minor-content-pane');
+    layout.append(rail,pane);
+    container.append(layout);
+  }
+  for (const [id,en,zh,sections] of cats) {
+    if (compact && activeCategory!==id) continue;
+    const category = part('section',compact?'mobile-category-panel':'condition-major-group');
+    if (compact) {
+      category.id = 'mobile-panel';
+      category.tabIndex = -1;
+    }
+    category.append(part('h3',compact?'mobile-category-title':'',en,zh));
+    for (const [,e,z,keys] of sections) {
+      const minor = part('div',compact?'mobile-minor-section':'condition-minor-group');
+      const children = part('div',compact?'mobile-option-grid':'condition-options');
+      children.append(...keys.map(conditionItem));
+      minor.append(part('h4',compact?'mobile-minor-title':'',e,z),children);
+      category.append(minor);
+    }
+    pane.append(category);
+  }
+}
+function syncConditions() {
+  for (const el of document.querySelectorAll('[data-choice]')) el.checked = state.filters[el.dataset.choice]?.values?.includes(el.choiceValue)||false;
+  for (const el of document.querySelectorAll('[data-condition]')) {
+    const r = state.filters[el.dataset.condition];
+    el.checked = !!(r?.core || r?.op==='range');
+  }
+  for (const el of document.querySelectorAll('[data-bound]')) {
+    const [key,side] = el.dataset.bound.split('-');
+    if (document.activeElement!==el) el.value = state.filters[key]?.[side] || '';
+  }
+  for (const badge of document.querySelectorAll('.major-category-badge')) {
+    const total = badge.keys.filter(k=>state.filters[k]).length;
+    badge.hidden = !total;
+    badge.textContent = total;
+  }
+  const chosen = Object.entries(state.filters);
+  $('#selectedTags').replaceChildren(...chosen.map(([key,r])=>tag(key,r)));
+  const advanced = chosen.filter(([k,r])=>!r.core && k!=='coverage');
+  $('#activeFilters').replaceChildren(...advanced.map(([key,r])=>tag(key,r)));
+  $('#clearFieldFilters').hidden = !advanced.length;
+  const n = chosen.filter(([,r])=>r.core).length;
+  ui('coreNote',view==='fleet'?'BITRE':n+' / 24 active',view==='fleet'?'登记统计':'已启用 '+n+' / 24 项');
+  for (const b of document.querySelectorAll('#coverage button')) {
+    const selected = state.filters.coverage?.values;
+    segment(b,b.value ? selected?.includes(b.value)===true : !selected);
+  }
 }
 function bindRange(box, f, core=false) {
   const rule = state.filters[f.key];
   const wrap = element('div');
-  wrap.className = 'bounds';
+  wrap.className = 'center-range-inputs';
   const inputs = ['min','max'].map((side,i) => {
     const el = element('input');
     el.type = 'number';
     el.step = 'any';
     el.min = '0';
     el.inputMode = 'decimal';
-    el.placeholder = i ? plain('Max','最高') : plain('Min','最低');
+    el.placeholder = lang==='zh' ? (i?'最大':'最小') : (i?'Max':'Min');
     el.setAttribute('aria-label', plain(f.en + (i?' maximum':' minimum'), f.zh + (i?'上限':'下限')));
     el.value = rule?.op === 'range' ? rule[side] : '';
     if (core && f.key === 'accel_s') el.max = '10';
@@ -608,102 +821,6 @@ function bindRange(box, f, core=false) {
   wrap.append(inputs[0], element('span','–'),inputs[1]);
   box.append(wrap);
 }
-function isChosen(key, v) { return state.filters[key]?.values?.includes(v) || false; }
-function choice(f,v,core=false) {
-  const el = button(...words(f.key,v),() => {
-    const items = new Set(state.filters[f.key]?.values || []);
-    if (items.has(v)) items.delete(v); else items.add(v);
-    update(f.key,items.size ? {op:'any',values:[...items],core} : null);
-  },isChosen(f.key,v));
-  el.className = 'choice';
-  el.dataset.choice = f.key;
-  el.choiceValue = v;
-  return el;
-}
-function quick() {
-  $('#ranges').replaceChildren();
-  $('#common').replaceChildren();
-  for (const key of view === 'specs' ? ['msrp','range_km'] : ['total']) {
-    const f = byKey[key];
-    if (!fields.includes(f)) continue;
-    const block = element('div');
-    block.append(bi('span',f.en,f.zh));
-    bindRange(block,f,view === 'specs');
-    $('#ranges').append(block);
-  }
-  for (const key of view === 'specs' ? ['powertrain','coverage','body'] : ['fuels','built']) {
-    const f = byKey[key];
-    if (!fields.includes(f)) continue;
-    const line = element('div');
-    line.className = 'quickline';
-    const values = key === 'powertrain' ? uniq(['BEV','EREV','PHEV','HEV','MHEV','Petrol','Diesel','Other',...f.choices]) : f.choices;
-    line.append(bi('strong',f.en,f.zh),...values.map(v => choice(f,v,key === 'powertrain')));
-    $('#common').append(line);
-  }
-}
-
-function buildCorePanel() {
-  const panel = $('#core-panel');
-  panel.hidden = view !== 'specs';
-  if (panel.hidden) return;
-  label($('#clear-filters'),'Clear filters','清空筛选条件');
-  label($('#core-note'),'Unknown core specs stay in the results. Open a model to see what needs checking.',
-    '核心条件缺失时保留车型，点击车型名可查看待核实项。');
-  const body = $('#core-groups');
-  body.replaceChildren();
-  for (const [i,[id,en,zh]] of coreSections.entries()) {
-    const group = element('section');
-    group.className = 'condition-group';
-    const heading = bi('h3',en,zh);
-    heading.id = 'core-' + id;
-    group.setAttribute('aria-labelledby',heading.id);
-    group.append(heading);
-    for (const c of coreRules.filter(c => c.section === i)) {
-      const f = byKey[c.key];
-      const block = element('div');
-      block.className = 'core-rule';
-      if (c.kind === 'choice') {
-        block.append(bi('strong',f.en,f.zh));
-        const choices = c.key === 'powertrain'
-          ? uniq(['BEV','EREV','PHEV','HEV','MHEV','Petrol','Diesel','Other',...(f.choices || [])])
-          : uniq(['AWD','FWD','RWD',...(f.choices || [])]);
-        const buttons = element('div');
-        buttons.className = 'core-choices';
-        for (const v of choices) buttons.append(choice(f,v,true));
-        block.append(buttons);
-      } else {
-        const toggle = element('input');
-        toggle.type = 'checkbox';
-        toggle.dataset.condition = c.key;
-        toggle.onchange = () => update(c.key,toggle.checked ? coreRule(c) : null);
-        const caption = element('label');
-        caption.append(toggle,bi('span',f.en,f.zh));
-        block.append(caption);
-        if (c.kind === 'range') bindRange(block,f,true);
-        if (!fields.includes(f)) block.append(bi('span','No reports','暂无数据'));
-      }
-      group.append(block);
-    }
-    body.append(group);
-  }
-}
-function updateCorePanel() {
-  if (view !== 'specs') return;
-  const active = coreRules.filter(c => state.filters[c.key]?.core);
-  label($('#core-title'),'Core filters · '+active.length+' / '+coreRules.length,
-    '核心条件 · 已启用 '+active.length+' 项');
-  for (const el of document.querySelectorAll('[data-condition]')) {
-    el.checked = !!state.filters[el.dataset.condition]?.core;
-  }
-}
-function clearFilters() {
-  state.q = '';
-  state.filters = {};
-  limit = 50;
-  redraw();
-}
-
-
 function menu(items, value, title, change) {
   const el = element('select');
   el.setAttribute('aria-label',plain(...title));
@@ -712,237 +829,515 @@ function menu(items, value, title, change) {
   el.onchange = () => change(el.value);
   return el;
 }
-function filterEditor(box, f) {
-  box.replaceChildren();
-  const key = f.key;
-  const first = f.number ? 'range' : 'any';
-  const ops = [first,...(f.number ? [] : ['contains','excludes','equals']),'present','missing'];
-  const rule = state.filters[key];
-  const top = element('div');
-  top.className = 'row';
-  const body = element('div');
-  function editor(op) {
-    body.replaceChildren();
-    if (op === 'range') {
-      bindRange(body,f);
-      body.append(bi('p','Observed range ' + f.choices[0] + ' – ' + f.choices.at(-1) + ' · inclusive',
-        '已知范围 ' + f.choices[0] + ' – ' + f.choices.at(-1) + '，包含上下限'));
-    } else if (op === 'any') {
-      const choices = element('div');
-      choices.className = 'choices';
-      const list = f.choices.map(v => choice(f,v));
-      if (list.length > 8) {
-        const input = element('input');
-        input.type = 'search';
-        input.placeholder = plain('Find an option','查找选项');
-        input.setAttribute('aria-label', input.placeholder);
-        input.oninput = () => list.forEach((el,i) => {
-          el.hidden = !norm(words(key,f.choices[i]).join(' ')).includes(norm(input.value));
-        });
-        body.append(input);
-      }
-      choices.append(...list);
-      body.append(choices);
-    } else if (op === 'present' || op === 'missing') {
-      body.append(bi('p',...(op === 'present'
-        ? ['Only records with a reported value.','仅显示有明确记录的车辆。']
-        : ['Only records with no reported value.','仅显示缺少该参数的车辆。'])));
-    } else {
-      const input = element('input');
-      input.type = 'search';
-      input.placeholder = plain('Enter text','输入文字');
-      input.setAttribute('aria-label',input.placeholder);
-      input.value = state.filters[key]?.value || '';
-      const apply = () => update(key, input.value.trim() ? {op,value:input.value.trim()} : null);
-      input.onkeydown = e => { if (e.key === 'Enter') apply(); };
-      body.append(input,button('Apply','应用',apply));
+function groupModels(matches, order) {
+  const grouped = new Map();
+  for (const item of matches) {
+    const key = JSON.stringify([item.row.make,item.row.model]);
+    if (!grouped.has(key)) grouped.set(key,{key,items:[],name:item.row.make+' '+item.row.model});
+    grouped.get(key).items.push(item);
+  }
+  const list = [...grouped.values()];
+  if (!order || order==='default') return list;
+  const [key,dir] = order.split(':');
+  const sign = dir==='asc' ? 1 : -1;
+  if (key==='model') return list.sort((a,b)=>sign*a.name.localeCompare(b.name,'en-AU',{numeric:true}));
+  for (const group of list) {
+    const nums = group.items.flatMap(item=>item.values[key] || []);
+    group.rank = nums.length ? (sign===1 ? Math.min(...nums) : Math.max(...nums)) : null;
+  }
+  return list.sort((a,b)=>a.rank===null || b.rank===null ? Number(a.rank===null)-Number(b.rank===null) : sign*(a.rank-b.rank));
+}
+function priceSpan(values) {
+  const min = Math.min(...values), max = Math.max(...values);
+  return aud.format(min)+(min===max ? '' : '–'+aud.format(max));
+}
+function metadata(items,keys) {
+  const meta = part('div','card-meta');
+  for (const key of keys) {
+    const values = uniq(items.flatMap(item=>item.values[key]));
+    if (!values.length) continue;
+    const f = byKey[key];
+    let strings;
+    if (key==='msrp' || key==='drive') {
+      const estimated = items.some(item=>item.values.price_basis.includes('drive_away_estimate'));
+      const prefix = key==='msrp' ? ['MSRP','指导价'] : estimated ? ['Drive-away est.','预估落地价'] : ['Drive-away','落地价'];
+      strings = prefix.map(p=>p+' '+priceSpan(values));
+    } else if (f.number) {
+      const low = Math.min(...values), high = Math.max(...values);
+      const span = (low===high ? fmt(low) : fmt(low)+'–'+fmt(high));
+      const units = {range_km:'km',fuel_l_100km:'L/100 km',engine_kw:'kW',battery_kwh:'kWh',accel_s:'s'};
+      strings = units[key] ? [span+' '+units[key]] : [f.en+' '+span, f.zh+' '+span];
+    } else strings = [0,1].map(i=>values.map(v=>words(key,v)[i]||words(key,v)[0]).join(' / '));
+    meta.append(bi('span',...strings));
+  }
+  return meta;
+}
+function sourceDetails(row) {
+  const details = part('details','sku-details');
+  details.append(bi('summary','Source links','来源链接'));
+  if (row.fuels) details.append(linkFor(data.sources.bitre.name,data.sources.bitre.url));
+  else for (const obs of row.observations) {
+    const s = evidence(data,obs);
+    details.append(linkFor(s.name,s.url));
+  }
+  return details;
+}
+function pickControl(row) {
+  const pick = part('label','compare-pick');
+  const box = element('input');
+  box.type = 'checkbox';
+  box.dataset.pick = row.id;
+  box.setAttribute('aria-label',plain('Compare','对比')+' '+title(row));
+  box.checked = selected.has(row.id);
+  box.disabled = selected.size>=3 && !box.checked;
+  box.onchange = () => {
+    if (box.checked) selected.add(row.id); else selected.delete(row.id);
+    for (const cb of document.querySelectorAll('[data-pick]')) {
+      cb.checked = selected.has(cb.dataset.pick);
+      cb.disabled = selected.size>=3 && !cb.checked;
     }
-  }
-  const opSelect = menu(ops.map(op => [op,...options[op]]),rule?.op || first,['Match','筛选方式'],op => {
-    update(key,['present','missing'].includes(op) ? {op} : null);
-    editor(op);
-  });
-  top.append(bi('h3',f.en,f.zh),opSelect,button('Clear field','清除此项',() => {
-    update(key,null);
-    filterEditor(box,f);
-  }));
-  box.append(top,body);
-  editor(opSelect.value);
+    comparison();
+    updateStatus();
+  };
+  pick.append(box,bi('span','Compare','对比'));
+  return pick;
 }
-function advanced(drawer) {
-  const area = element('div'), side = element('div'), editor = element('div');
-  area.className = 'advanced';
-  side.className = 'rail';
-  editor.className = 'editor';
-  if (!fields.includes(byKey[activeField])) activeField = fields[0].key;
-  const find = element('input');
-  find.type = 'search';
-  find.placeholder = plain('Find a field','查找参数');
-  find.setAttribute('aria-label',find.placeholder);
-  const list = element('div');
-  function drawList() {
-    list.replaceChildren();
-    groups.forEach((group,index) => {
-      const choices = fields.filter(f => f.group === index && norm([f.en,f.zh,...group].join(' ')).includes(norm(find.value)));
-      if (!choices.length) return;
-      list.append(bi('strong',...group));
-      for (const f of choices) {
-        const el = button(f.en,f.zh,() => {
-          activeField = f.key;
-          for (const node of list.querySelectorAll('button')) node.setAttribute('aria-pressed',String(el === node));
-          filterEditor(editor,f);
-        },activeField === f.key);
-        el.dataset.field = f.key;
-        el.classList.toggle('used',!!state.filters[f.key]);
-        list.append(el);
+function variantLink(item) {
+  const open = action('variant-link',...names(item.row),()=>openSheet(item.row));
+  const n = fieldCount(item.row);
+  open.append(part('span','spec-link',n+' specs ›',n+' 项参数'));
+  if (item.pending.length) open.append(part('span','pending-flag',item.pending.length+' to verify',item.pending.length+' 项待核实'));
+  return open;
+}
+function showCards() {
+  const stack = $('#cardList');
+  const fleet = view==='fleet';
+  stack.replaceChildren();
+  for (const [index,group] of modelGroups.slice(0,limit).entries()) {
+    const article = part('article','series-card');
+    const t = part('button','series-card-toggle');
+    const make = group.items[0].row.make;
+    const local = brands[make.toUpperCase()];
+    const count = group.items.length;
+    const reg = fleet ? fmt(group.items[0].row.total) : '';
+    const indicator = part('span','series-expand-indicator');
+    t.append(bi('h3',group.name,local && local+' '+group.items[0].row.model),
+      part('span','series-match-count',fleet ? reg+' registered' : count+' matching '+(count===1?'variant':'variants'),
+        fleet ? reg+' 辆在册车辆' : count+' 款车型符合条件'),indicator);
+    const details = part('div','series-model-list');
+    details.id = 'series-models-'+index;
+    t.setAttribute('aria-controls',details.id);
+    function disclose(on) {
+      t.setAttribute('aria-expanded',String(on));
+      label(indicator,...(on ? ['Collapse','收起'] : fleet ? ['View counts','查看登记量'] : ['View variants','查看型号']));
+      details.hidden = !on;
+      if (!on || details.childElementCount) return;
+      for (const item of group.items) {
+        const line = part('div','series-model-row');
+        if (fleet) {
+          for (const [fuel,n] of Object.entries(item.row.fuels)) {
+            const pair = words('fuels',fuel);
+            line.append(bi('b',pair[0]+' · '+fmt(n),(pair[1]||pair[0])+' · '+fmt(n)));
+          }
+        } else {
+          const h = element('h4');
+          h.append(variantLink(item));
+          line.append(h, metadata([item],['powertrain','msrp','drive','drivetrain','range_km','fuel_l_100km','transmission']),pickControl(item.row));
+        }
+        line.append(sourceDetails(item.row));
+        details.append(line);
       }
-    });
+    }
+    t.onclick = () => {
+      if (expanded.has(group.key)) expanded.delete(group.key); else expanded.add(group.key);
+      disclose(expanded.has(group.key));
+    };
+    disclose(expanded.has(group.key));
+    article.append(t,metadata(group.items,fleet ? ['fuels','built'] : ['make','body','powertrain','msrp','drive','accel_s','range_km','fuel_l_100km']),details);
+    stack.append(article);
   }
-  find.oninput = drawList;
-  drawList();
-  side.append(find,list);
-  filterEditor(editor,byKey[activeField]);
-  area.append(side,editor);
-  drawer.append(bi('p','Match any option in a field and every active field. Missing values have their own filter.',
-    '同一字段多选满足任一项即可，不同字段需同时满足。可单独筛选缺失值。'),area);
+  if (!modelGroups.length) stack.append(part('div','empty-state','No matches. Remove a filter to see more vehicles.','没有匹配的数据，请移除部分条件。'));
+  $('#loadMoreCards').hidden = modelGroups.length<=limit;
 }
-function sortEditor(drawer) {
-  const free = fields.filter(f => !state.order.some(l => l.field === f.key));
-  state.order.forEach((level,i) => {
-    const line = element('div');
-    line.className = 'row';
+function columnKeys(items,config) {
+  return config.columns.filter(k=>items.some(i=>k==='price_aud'
+    ? i.row.observations?.some(o=>valid(o.specs.price_aud)) : i.values[k]?.length));
+}
+function visibleColumns() {
+  return columnKeys(matches.length ? matches : rows,state).map(k=>byKey[k]).filter(Boolean);
+}
+function sortLevels() {
+  const drawer = $('#customSortLevels');
+  drawer.replaceChildren();
+  const free = fields.filter(f=>!state.order.some(l=>l.field===f.key));
+  state.order.forEach((level,i)=>{
+    const line = part('div','sort-level');
     const priority = element('input');
-    priority.type = 'text';
-    priority.value = (level.priority || []).join(', ');
-    priority.placeholder = plain('Priority, comma separated','按优先顺序输入，用逗号分隔');
+    priority.value = (level.priority||[]).join(', ');
+    priority.placeholder = plain('Comma-separated priority','优先顺序，逗号分隔');
     priority.setAttribute('aria-label',priority.placeholder);
     priority.hidden = byKey[level.field].number;
-    priority.oninput = () => {
-      level.priority = priority.value.split(/[,，]/).map(norm).filter(Boolean);
-      render();
-    };
+    priority.oninput = () => { level.priority = priority.value.split(/[,，]/).map(norm).filter(Boolean); page=1;render(); };
     line.append(element('b',String(i+1)),
-      menu(fields.filter(f => free.includes(f) || f.key === level.field).map(f => [f.key,f.en,f.zh]),level.field,
-        ['Sort field','排序字段'], key => {level.field = key; level.priority = []; redraw();}),
-      menu([['asc','Ascending','升序'],['desc','Descending','降序']],level.dir,['Direction','方向'], dir => {
-        level.dir = dir;
-        render();
-      }),priority,button('Remove','移除',() => {state.order.splice(i,1);redraw();}));
+      menu(fields.filter(f=>free.includes(f)||f.key===level.field).map(f=>[f.key,f.en,f.zh]),level.field,
+        ['Sort field','排序字段'],k=>{level.field=k;level.priority=[];page=1;sortLevels();render();}),
+      menu([['asc','Ascending','升序'],['desc','Descending','降序']],level.dir,['Direction','方向'],dir=>{level.dir=dir;page=1;render();}),
+      priority,action('text-button','Remove','移除',()=>{state.order.splice(i,1);page=1;sortLevels();render();}));
     drawer.append(line);
   });
-  if (free.length) drawer.append(button('Add sort level','增加排序级别',() => {
-    state.order.push({field:free[0].key,dir:'asc'});
-    redraw();
-  }));
-  drawer.append(button('Restore order','恢复默认排序',() => {
-    state.order = structuredClone(views[view].initial.order);
-    redraw();
-  }));
+  $('#addSortLevel').disabled = !free.length;
+  $('#addSortLevel').onclick = ()=>{state.order.push({field:free[0].key,dir:'asc'});page=1;sortLevels();render();};
 }
-const price = {key:'price_aud',en:'Price (AUD)',zh:'价格（澳元）'};
-function columnEditor(drawer) {
-  const list = element('div');
-  list.className = 'choices';
-  const choices = view === 'specs' ? [price,...fields] : fields;
-  for (const f of choices) {
-    const el = button(f.en,f.zh,() => {
-      const i = state.columns.indexOf(f.key);
-      if (i < 0) state.columns.push(f.key);
-      else state.columns.splice(i,1);
-      el.setAttribute('aria-pressed',String(i < 0));
-      render();
-    },state.columns.includes(f.key));
-    el.disabled = (view === 'specs' ? ['trim'] : ['make','model']).includes(f.key);
-    list.append(el);
-  }
-  drawer.append(list,button('Restore columns','恢复默认列',() => {
-    state.columns = [...views[view].initial.columns];
-    redraw();
-  }));
-}
-function historyEditor(drawer) {
-  const key = 'saved.' + view;
-  const history = readLocal(key,[]);
-  const input = element('input');
-  input.placeholder = plain('Name this search','给筛选命名');
-  input.setAttribute('aria-label',input.placeholder);
-  function persist() {
-    if (storeLocal(key,history)) redraw();
-    else drawer.append(bi('p','Storage unavailable','浏览器存储不可用'));
-  }
-  drawer.append(bi('p','Saved on this browser and domain.','仅保存在当前浏览器和域名下。'),input,
-    button('Save filters','保存筛选',() => {
-      history.unshift({name:input.value.trim() || new Date().toLocaleString(),config:structuredClone(state)});
-      persist();
-    }));
-  history.forEach((saved,i) => {
-    const line = element('div');
-    line.className = 'row';
-    const apply = button('Restore','恢复',() => {
-      const config = structuredClone(saved.config);
-      if (Object.keys(config.filters).some(k => !byKey[k])) return;
-      config.order = config.order.filter(level => fields.includes(byKey[level.field]));
-      state = views[view].config = config;
-      limit = 50;
-      activeTool = '';
-      redraw();
-    });
-    line.append(element('b',saved.name),apply,button('Delete','删除',() => {
-      history.splice(i,1);
-      persist();
-    }));
-    drawer.append(line);
-  });
-}
-function tools() {
-  const box = $('#tools'), drawer = $('#drawer');
-  box.replaceChildren();
-  drawer.replaceChildren();
-  drawer.hidden = !activeTool;
-  for (const [id,en,zh,build] of [
-    ['filter','All filters (' + fields.length + ')','全部筛选',advanced],
-    ['sort','Sort','多级排序',sortEditor],['columns','Columns','显示列',columnEditor],
-    ['history','Saved searches','筛选历史',historyEditor]
-  ]) {
-    const open = activeTool === id;
-    const el = button(en,zh,() => { activeTool = open ? '' : id; tools(); });
-    el.setAttribute('aria-controls','drawer');
-    el.setAttribute('aria-expanded',String(open));
-    box.append(el);
-    if (open) build(drawer);
-  }
-}
-function drawTags() {
-  updateCorePanel();
-  const tags = $('#tags');
-  tags.replaceChildren();
-  for (const el of document.querySelectorAll('[data-choice]')) {
-    el.setAttribute('aria-pressed',String(isChosen(el.dataset.choice,el.choiceValue)));
-  }
-  for (const el of document.querySelectorAll('[data-field]')) el.classList.toggle('used',!!state.filters[el.dataset.field]);
-  for (const [key,rule] of Object.entries(state.filters)) {
-    if (rule.core) continue;
-    const f = byKey[key];
-    function text(i) {
-      if (rule.op === 'any') return rule.values.map(v => {
-        const pair = words(key,v);
-        return pair[i] || pair[0];
-      }).join(' / ');
-      if (rule.op === 'range') return (rule.min || '…') + ' – ' + (rule.max || '…');
-      return options[rule.op][i] + (rule.value ? ' ' + rule.value : '');
+function groupHead(columns,depth) {
+  const tr = part('tr',depth ? 'table-minor-row' : 'table-major-row');
+  let previous, last;
+  for (const f of columns) {
+    const path = paths.get(f.key);
+    const id = path.slice(0,depth+1).map(v=>v[0]).join('/');
+    if (id===previous) last.colSpan+=1;
+    else {
+      last = bi('th',...path[depth]);
+      last.scope = 'colgroup';
+      tr.append(last);
+      previous=id;
     }
-    tags.append(button(f.en + ' · ' + text(0) + ' ×',f.zh + ' · ' + text(1) + ' ×',() => {
-      delete state.filters[key];
-      limit = 50;
-      redraw();
-    }));
   }
-  for (const el of document.querySelectorAll('[data-bound]')) {
-    const [key,side] = el.dataset.bound.split('-');
-    if (document.activeElement !== el) el.value = state.filters[key]?.[side] || '';
+  return tr;
+}
+function measureHead() {
+  if (mode!=='table') return;
+  const head = $('#tableHead');
+  let top = 0;
+  for (const row of head.rows) {
+    for (const cell of row.cells) cell.style.top = top+'px';
+    top += row.getBoundingClientRect().height;
+  }
+  head.dataset.measured = 'true';
+}
+function compactClass(key) {
+  return key==='trim' ? 'sku' : key==='make' ? 'col-compact-brand' : key==='model' ? 'col-compact-series'
+    : byKey[key].number ? 'col-compact-range' : '';
+}
+function renderTable(columns) {
+  const wrap = $('#tableWrap');
+  const head = $('#tableHead');
+  const prevX = wrap.scrollLeft;
+  const active = document.activeElement;
+  const focusKey = head.contains(active) && active.dataset.bound;
+  const namesRow = part('tr','table-column-row');
+  const filterRow = part('tr','filter-row');
+  for (const f of columns) {
+    const th = part('th',compactClass(f.key));
+    th.scope='col';
+    const level = state.order.find(x=>x.field===f.key);
+    const sort = part('button','sort-button');
+    const name = part('span','col-header-text',f.en,f.zh);
+    const glyph = element('b',level ? level.dir==='asc' ? '↑' : '↓' : '↕');
+    sort.append(name,glyph);
+    sort.onclick = ()=>{
+      state.order=[{field:f.key,dir:level?.dir==='asc'?'desc':'asc'}];
+      page=1;sortLevels();render();
+    };
+    th.append(sort);
+    namesRow.append(th);
+    const filter = part('th',compactClass(f.key));
+    if (f.number) {
+      bindRange(filter,f,false);
+      filter.firstChild.className = 'table-filter-range';
+      filter.firstChild.querySelector('span').remove();
+      for (const el of filter.querySelectorAll('input')) {
+        el.className='filter-input';
+        el.placeholder=lang==='zh' ? (el.dataset.bound.endsWith('-min')?'最小':'最大') : (el.dataset.bound.endsWith('-min')?'Min':'Max');
+      }
+    } else {
+      const rule = state.filters[f.key];
+      const b = action('filter-input'+(rule?' active':''), rule ? filterText(f.key,rule,lang==='zh'?1:0) : plain('Filter','筛选'),null,
+        ()=>openChoices(f,b,rule?.values || [],values=>update(f.key,values.length ? {op:'any',values}:null)));
+      b.title = plain('Filter '+f.en,'筛选'+f.zh);
+      b.setAttribute('aria-label',b.title);
+      filter.append(b);
+    }
+    filterRow.append(filter);
+  }
+  head.replaceChildren(groupHead(columns,0),groupHead(columns,1),namesRow,filterRow);
+  const per = allRows ? Math.max(1,matches.length) : pageSize;
+  const pages = Math.max(1,Math.ceil(matches.length/per));
+  page=Math.min(pages,Math.max(1,page));
+  const start = (page-1)*per;
+  const slice = matches.slice(start,start+per);
+  $('#tableBody').replaceChildren(...slice.map(item=>{
+    const tr=element('tr');
+    for(const f of columns){
+      const td=tableValue(item,f.key);
+      td.className=compactClass(f.key);
+      if (f.key==='trim') td.append(pickControl(item.row),sourceDetails(item.row));
+      tr.append(td);
+    }
+    return tr;
+  }));
+  $('#carTable').hidden = !matches.length;
+  $('#emptyState').hidden = !!matches.length;
+  $('#pager').hidden = allRows || !matches.length;
+  $('#prevPage').disabled=page<=1;
+  $('#nextPage').disabled=page>=pages;
+  $('#pageJump').value=page;
+  $('#pageJump').max=pages;
+  ui('pageInfo','Page '+page+' / '+pages,'第 '+page+' / '+pages+' 页');
+  ui('tableRenderStatus',slice.length+' / '+matches.length+' rows','已显示 '+slice.length+' / '+matches.length+' 条');
+  if (focusKey) head.querySelector('[data-bound="'+focusKey+'"]')?.focus({preventScroll:true});
+  wrap.scrollLeft=prevX;
+  measureHead();
+}
+function openChoices(f,anchor,current,apply) {
+  const panel = $('#enumPopup');
+  const chosen = new Set(current);
+  const search = element('input');
+  search.type = 'search';
+  search.placeholder = plain('Find an option','查找选项');
+  search.setAttribute('aria-label',search.placeholder);
+  const list = part('div','enum-list');
+  const values = uniq([...(f.choices||[]),...current]);
+  for (const v of values) {
+    const row = element('label');
+    const box = element('input');
+    box.type = 'checkbox';
+    box.checked = chosen.has(v);
+    box.onchange = ()=>{if (box.checked) chosen.add(v); else chosen.delete(v);};
+    row.append(box,bi('span',...words(f.key,v)));
+    row.term=norm(words(f.key,v).join(' '));
+    list.append(row);
+  }
+  search.oninput=()=>{for(const row of list.children) row.hidden=!row.term.includes(norm(search.value));};
+  const foot = part('div','enum-actions');
+  foot.append(action('text-button','Clear','清空',()=>{chosen.clear();for(const el of list.querySelectorAll('input'))el.checked=false;}),
+    action('text-button','Cancel','取消',()=>{panel.hidden=true;anchor.focus();}),
+    action('text-button','Apply','应用',()=>{panel.hidden=true;apply([...chosen]);}));
+  panel.replaceChildren(bi('strong',f.en,f.zh),search,list,foot);
+  panel.setAttribute('aria-label',plain(f.en,f.zh));
+  panel.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  panel.style.left=Math.max(8,Math.min(innerWidth-panel.offsetWidth-8,r.left))+'px';
+  panel.style.top=Math.max(8,Math.min(innerHeight-panel.offsetHeight-8,r.bottom+4))+'px';
+  search.focus({preventScroll:true});
+}
+function renderFieldEditor() {
+  const choose = $('#fieldSelect');
+  const operator = $('#fieldOperator');
+  const entry = $('#fieldEntry');
+  const field = fields.find(f=>f.key===choose.value) || fields.find(f=>f.key==='trim') || fields[0];
+  const categoryOptions = [];
+  let previous;
+  for (const f of fields) {
+    const path = paths.get(f.key);
+    const title = path.map(p=>plain(...p)).join(' / ');
+    if (previous!==title) {
+      const group = element('optgroup');
+      group.label=title;
+      categoryOptions.push(group);
+      previous=title;
+    }
+    categoryOptions.at(-1).append(new Option(plain(f.en,f.zh),f.key));
+  }
+  choose.replaceChildren(...categoryOptions);
+  choose.value=field.key;
+  choose.setAttribute('aria-label',plain('Field','筛选字段'));
+  choose.onchange=renderFieldEditor;
+  const rule = state.filters[field.key];
+  const ops = field.number ? ['range','present','missing'] : ['contains','excludes','equals','any','present','missing'];
+  optionsFor(operator,ops.map(op=>[op,...options[op]]),rule && ops.includes(rule.op) ? rule.op : ops[0]);
+  operator.setAttribute('aria-label',plain('Match','筛选方式'));
+  function showEntry() {
+    const op=operator.value;
+    let draft = [...(rule?.values || [])];
+    const input = element('input');
+    input.type='search';
+    input.value = rule?.value || '';
+    input.placeholder = plain('Keyword','包含关键字');
+    input.setAttribute('aria-label',input.placeholder);
+    const values = ['min','max'].map((side,i)=>{
+      const node=element('input');
+      node.type='number';node.step='any';node.min='0';
+      node.placeholder=i ? plain('Max','最大') : plain('Min','最小');
+      node.setAttribute('aria-label',node.placeholder);
+      node.value=rule?.[side] || '';
+      return node;
+    });
+    entry.replaceChildren();
+    if (op==='range') entry.append(...values);
+    else if (op==='any') {
+      const b=action('choice-link','Choose options','选择枚举项',()=>openChoices(field,b,draft,v=>{
+        draft=v; label(b,v.length+' selected','已选 '+v.length+' 项');
+        update(field.key,v.length ? {op:'any',values:v} : null);
+      }));
+      if (draft.length) label(b,draft.length+' selected','已选 '+draft.length+' 项');
+      entry.append(b);
+    } else if (op!=='present' && op!=='missing') entry.append(input);
+    const apply = ()=>{
+      let value;
+      if (op==='range') {
+        const [min,max]=values.map(el=>el.value);
+        value = min || max ? {op,min,max} : null;
+      } else if (op==='any') value = draft.length ? {op,values:draft} : null;
+      else if (op==='present'||op==='missing') value={op};
+      else value=input.value.trim() ? {op,value:input.value.trim()} : null;
+      update(field.key,value);
+    };
+    entry.onkeydown=e=>{if(e.key==='Enter' && e.target.tagName==='INPUT')apply();};
+    $('#applyFieldFilter').onclick=apply;
+    $('#applyObservedFieldFilter').onclick=()=>{update(field.key,{op:'present'});renderFieldEditor();};
+  }
+  operator.onchange=showEntry;
+  showEntry();
+}
+function columnList() {
+  const list = $('#columnList');
+  const term=norm($('#columnSearch').value);
+  const opened = new Set([...list.querySelectorAll('details[open]')].map(el=>el.dataset.group));
+  const scroll=list.scrollTop;
+  list.replaceChildren();
+  for (const [en,zh,parts] of hierarchy) {
+    const main = part('div','column-major-group');
+    for (const [sub,cn,keys] of parts) {
+      const group = part('details','column-minor-group');
+      group.dataset.group=sub;
+      const subset = keys.split(' ').map(k=>byKey[k]).filter(f=>fields.includes(f)
+        && norm([f.en,f.zh,en,zh,sub,cn].join(' ')).includes(term));
+      if (!subset.length) continue;
+      group.open=!!term || opened.has(sub) || (!opened.size && en==='Basic information');
+      group.append(bi('summary',sub+' ('+subset.length+')',cn+' ('+subset.length+')'));
+      for(const f of subset){
+        const row=element('label'),box=element('input');
+        box.type='checkbox';
+        box.checked=state.columns.includes(f.key);
+        box.disabled=lockedColumn(f.key);
+        box.onchange=()=>{
+          const columns = new Set(state.columns);
+          if(box.checked) columns.add(f.key); else columns.delete(f.key);
+          state.columns=fields.filter(col=>columns.has(col.key)).map(col=>col.key);
+          render();
+        };
+        row.append(box,bi('span',f.en,f.zh));
+        group.append(row);
+      }
+      main.append(group);
+    }
+    if (main.childElementCount) {
+      main.prepend(bi('h3',en,zh));
+      list.append(main);
+    }
+  }
+  list.scrollTop=scroll;
+}
+function lockedColumn(k) {
+  return view==='specs' ? k==='trim' : k==='make' || k==='model';
+}
+function historyKey() { return 'saved.'+view; }
+function savedItems() {
+  const list=readLocal(historyKey(),[]);
+  return Array.isArray(list) ? list.filter(i=>i?.config && typeof i.name==='string') : [];
+}
+function historyList() {
+  const history=savedItems();
+  const list=$('#historyList');
+  list.replaceChildren();
+  if (!history.length) list.append(bi('span','No saved searches','暂无筛选历史。'));
+  history.forEach((saved,i)=>{
+    const line=part('div','history-item');
+    const load=button(saved.name,null,()=>restore(saved.config));
+    const del=action('delete','Delete','删除',()=>{
+      if (storeLocal(historyKey(),history.filter((_,n)=>n!==i))) historyList();
+    });
+    line.append(load,del);
+    list.append(line);
+  });
+}
+function saveCurrent() {
+  const name=$('#historyName').value.trim() || (state.q.trim()+' '+new Date().toLocaleString()).trim();
+  const saved=[{name,config:state},...savedItems()];
+  if (!storeLocal(historyKey(),saved)) {
+    ui('historyStatus','Browser storage unavailable','浏览器存储不可用');
+    return;
+  }
+  $('#historyName').value='';
+  historyList();
+  ui('historyStatus','Saved in this browser','已在当前浏览器保存');
+  ui('saveHistory','Saved ✓','已保存 ✓');
+  setTimeout(()=>ui('saveHistory','Save filters','保存筛选'),1600);
+}
+function restore(input) {
+  try {
+    const config = structuredClone(input);
+    if (!Array.isArray(config.columns) || !Array.isArray(config.order) || typeof config.q!=='string' ||
+      !config.filters || typeof config.filters!=='object' || Array.isArray(config.filters)) throw new Error();
+    for (const [k,r] of Object.entries(config.filters)) {
+      if (!Object.hasOwn(byKey,k) || !Object.hasOwn(options,r.op)) throw new Error();
+      if (r.op==='any' && (!Array.isArray(r.values) || !r.values.every(v=>['string','number'].includes(typeof v)))) throw new Error();
+      if (r.op==='range' && ![r.min,r.max].every(v=>typeof v==='string' && Number.isFinite(Number(v)))) throw new Error();
+    }
+    const allowed = k => fields.some(f=>f.key===k);
+    // Legacy saved AU searches had one combined column with mixed price bases.
+    config.columns = uniq([...fields.filter(f=>lockedColumn(f.key)).map(f=>f.key),
+      ...config.columns.flatMap(k=>k==='price_aud'?['msrp','drive','price_basis']:k).filter(allowed)]);
+    config.order = config.order.filter(l=>allowed(l.field) && ['asc','desc'].includes(l.dir)
+      && (!l.priority || Array.isArray(l.priority) && l.priority.every(t=>typeof t==='string')));
+    if (!cardOptions().some(([k])=>k===config.cardOrder)) config.cardOrder='default';
+    state=views[view].config=config;
+    startOver();redraw();
+    ui('historyStatus','Loaded','已载入');
+  } catch {
+    ui('historyStatus','Invalid search or dataset','同步码或数据集不匹配');
   }
 }
-
+async function copyCode() {
+  const input=$('#historySyncId');
+  const bytes=new TextEncoder().encode(JSON.stringify({view,config:state}));
+  input.value='AU1.'+btoa(Array.from(bytes,b=>String.fromCharCode(b)).join(''));
+  try {
+    await navigator.clipboard.writeText(input.value);
+    ui('historyStatus','Code copied. Paste it on another AU site.','已复制，可粘贴到另一个澳洲站。');
+  } catch {
+    input.focus();input.select();
+    ui('historyStatus','Select and copy the transfer code','请复制已选中的同步码');
+  }
+}
+function loadCode() {
+  try {
+    const text=$('#historySyncId').value.trim();
+    if (!text.startsWith('AU1.') || text.length>150000) throw new Error();
+    const code=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(text.slice(4)),s=>s.charCodeAt(0))));
+    if (code.view!==view) throw new Error();
+    restore(code.config);
+  } catch {ui('historyStatus','Check the code and dataset','请检查同步码和所选数据集');}
+}
+function csvField(value) {
+  const text=String(value ?? '');
+  return '"'+(/^[\s]*[=+@-]/.test(text)?"'":'')+text.replaceAll('"','""')+'"';
+}
+function reportRows(list,columns) {
+  return list.map(item=>Object.fromEntries(columns.map(f=>{
+    let values=item.values[f.key];
+    if (f.key==='trim') values=[title(item.row)];
+    if (f.key==='fuels') values=values.map(v=>v+' '+item.row.fuels[v]);
+    return [f.key,values.length<=1 ? (values[0]??null) : values];
+  })));
+}
+function downloadFile(type,which) {
+  const cfg=which==='default' ? views[view].initial : state;
+  const list=which==='full' ? rows : which==='default' ? findRows(rows,cfg) : matches;
+  const cols=which==='full' ? fields : columnKeys(list.length ? list : rows,cfg).map(k=>byKey[k]);
+  const values=reportRows(list,cols);
+  const lines = type==='csv' ? '\ufeff'+[cols.map(f=>plain(f.en,f.zh)),...values.map(record=>cols.map(f=>{
+    const v=record[f.key];
+    return Array.isArray(v) ? v.join(' | ') : v;
+  }))].map(r=>r.map(csvField).join(',')).join('\r\n') :
+    JSON.stringify({market:'AU',dataset:view,batch:data.batch,columns:cols.map(f=>f.key),rows:values,
+      records:list.map(item=>({vehicle:item.row,pending:item.pending||[]})),sources:data.sources},null,2);
+  const a=element('a');
+  a.download=['aucars',view,which,data.batch].join('-')+'.'+type;
+  a.href=URL.createObjectURL(new Blob([lines],{type:type==='csv'?'text/csv;charset=utf-8':'application/json'}));
+  document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
 function linkFor(name,url) {
   const node = bi('a',...words('source',name));
   node.href = url;
@@ -1056,38 +1451,18 @@ function comparison() {
   }
   $('#compare-table').replaceChildren(head,body);
 }
+
 function tableValue(item,key) {
   const row = item.row;
   if (key === 'trim') {
-    const cell = element('th');
-    const open = button(...names(row),() => openSheet(row));
-    open.className = 'variant-link';
-    const n = fieldCount(row);
-    const hint = bi('span',n+' specs  ›', n+' 项参数');
-    hint.className = 'spec-link';
-    open.append(hint);
-    if (item.pending?.length) {
-      const pending = bi('span', item.pending.length+' to verify',item.pending.length+' 项待核实');
-      pending.className = 'pending-flag';
-      open.append(pending);
-    }
-    cell.append(open);
-    return cell;
-  }
-  if (key === 'price_aud') {
     const cell = element('td');
-    for (const obs of row.observations) {
-      if (!valid(obs.specs.price_aud)) continue;
-      const amount = element('b',aud.format(obs.specs.price_aud));
-      cell.append(amount,bi('div',...words('price_basis',obs.specs.price_basis)));
-      if (obs.specs.price_location) cell.append(element('div',obs.specs.price_location));
-    }
-    if (!cell.childElementCount) cell.textContent = '—';
+    cell.append(variantLink(item));
     return cell;
   }
-  const cell = element(key === 'model' ? 'th' : 'td');
+  const cell = element('td');
   for (const v of item.values[key]) {
-    const text = ['total','registrations'].includes(key) ? [fmt(v)] : words(key,v);
+    const text = ['total','registrations'].includes(key) ? [fmt(v)] :
+      ['msrp','drive'].includes(key) ? [aud.format(v)] : words(key,v);
     if (key === 'fuels') text[0] += ' · ' + fmt(row.fuels[v]);
     if (key === 'fuels' && text[1]) text[1] += ' · ' + fmt(row.fuels[v]);
     const el = bi('div',...text);
@@ -1096,60 +1471,6 @@ function tableValue(item,key) {
   }
   if (!cell.childElementCount) cell.textContent = '—';
   return cell;
-}
-function render() {
-  drawTags();
-  const matches = findRows(rows,state);
-  const fleet = view === 'fleet';
-  const columns = state.columns.map(k => k === 'price_aud' ? price : byKey[k]).filter(f => f &&
-    (['trim','model','make'].includes(f.key) || (matches.length ? matches : rows).some(item =>
-      f === price ? item.row.observations.some(o => valid(o.specs.price_aud)) : item.values[f.key].length)));
-  const head = $('#columns');
-  head.replaceChildren();
-  if (!fleet) head.append(bi('th','Compare','对比'));
-  for (const f of columns) head.append(bi('th',f.en,f.zh));
-  const results = $('#results');
-  results.replaceChildren(...matches.slice(0,limit).map(({row},i) => {
-    const tr = element('tr');
-    if (!fleet) {
-      const box = element('input');
-      box.type = 'checkbox';
-      box.setAttribute('aria-label',plain('Compare','对比') + ' ' + title(row));
-      box.checked = selected.has(row.id);
-      box.disabled = selected.size === 3 && !box.checked;
-      box.onchange = () => {
-        if (box.checked) selected.add(row.id); else selected.delete(row.id);
-        render();
-        results.querySelectorAll('input')[i]?.focus({preventScroll:true});
-      };
-      const pick = element('td');
-      pick.className = 'pick';
-      pick.append(box);
-      tr.append(pick);
-    }
-    for (const f of columns) {
-      const cell = tableValue(matches[i],f.key);
-      cell.dataset.key = f.key;
-      if (f.key !== 'trim') {
-        const caption = bi('span',f.en,f.zh);
-        caption.className = 'mobile';
-        cell.prepend(caption);
-      }
-      tr.append(cell);
-    }
-    return tr;
-  }));
-  const count = fmt(matches.length);
-  const pendingCount = fleet ? 0 : matches.filter(item => item.pending.length).length;
-  const sum = fleet && fmt(matches.reduce((n,item) => n+item.row.total,0));
-  const en = fleet ? count + (matches.length === 1 ? ' model' : ' models') + ' · ' + sum + ' registered vehicles'
-    : count + (matches.length === 1 ? ' variant' : ' variants') + ' · ' + selected.size + ' of 3 selected';
-  const zh = fleet ? count+' 个车系 · '+sum+' 辆在册车辆' : count+' 个版本 · 已选 '+selected.size+' / 3 个对比';
-  label($('#status'),(data.demo ? 'Demo · ' : '')+en+(pendingCount ? ' · '+pendingCount+' need verification' : ''),
-    (data.demo ? '演示 · ' : '')+zh+(pendingCount ? ' · '+pendingCount+' 个版本有待核实项' : ''));
-  $('#empty').hidden = !!matches.length;
-  $('#more').hidden = matches.length <= limit;
-  comparison();
 }
 function sources() {
   const box = $('#sources');
@@ -1170,81 +1491,227 @@ function sources() {
     '截至 2026 年 1 月 31 日，统计 2022 年起制造的乘用车，剔除品牌、车系或制造年份不明的记录。登记量按车系和动力类型汇总，涵盖全部版本。横线表示数据缺失。'),
     linkFor('CC BY 3.0 AU',bitre.license));
 }
+function cardOptions() {
+  return [['default','Follow table order','跟随结果排序'],['msrp:asc','MSRP · low to high','官方指导价 从低到高'],
+    ['msrp:desc','MSRP · high to low','官方指导价 从高到低'],['accel_s:asc','Fastest acceleration','百公里加速 最快优先'],
+    ['range_km:desc','Longest EV range','纯电续航 最长优先'],['model_year:desc','Newest model year','最新年款优先'],
+    ['sources:desc','Most sources','数据来源 多源优先'],['count:desc','Most specifications','详细参数优先'],
+    ['total:desc','Most registrations','登记数量 从多到少'],['model:asc','Model A–Z','车系名 A–Z']]
+    .filter(([value])=>value==='default'||fields.includes(byKey[value.split(':')[0]]));
+}
+function updateStatus() {
+  const review = matches.filter(item=>item.pending.length).length;
+  const count = fmt(matches.length);
+  if (view==='fleet') {
+    const n=fmt(matches.reduce((acc,item)=>acc+item.row.total,0));
+    ui('status',count+' models · '+n+' registered vehicles',count+' 个车系 · '+n+' 辆在册车辆');
+  } else {
+    ui('status',count+' variants · '+review+' to verify · '+selected.size+' of 3 selected',
+      count+' 个版本 · '+review+' 个版本有待核实项 · 已选 '+selected.size+' / 3 个对比');
+  }
+}
+function overview(columns) {
+  const fleet = view==='fleet';
+  const specs = rows.filter(item=>item.values.coverage.includes('Detailed')).length;
+  const categories = [
+    ['visibleCount','Current results','当前结果',matches.length],
+    ['totalCount','All records','全部记录',rows.length],
+    ['modelCount','Matching models','匹配车系',modelGroups.length],
+    ...(fleet ? [
+      ['makeCount','Makes','品牌',uniq(rows.map(i=>i.row.make)).length],
+      ['fuelCount','Fuel types','动力类型',uniq(rows.flatMap(i=>i.values.fuels)).length],
+      ['fleetTotal','Registered','登记数量',matches.reduce((n,i)=>n+i.row.total,0)]
+    ] : [
+      ['detailedCount','Detailed specs','详细版本',specs],
+      ['summaryCount','Basic specs','基础版本',rows.length-specs],
+      ['reviewCount','To verify','待核实版本',matches.filter(i=>i.pending.length).length]
+    ]),
+    ['columnCount','Visible columns','可见列',columns.length]
+  ];
+  $('#summary').replaceChildren(...categories.map(([id,en,zh,n])=>{
+    const cell=element('div'), strong=element('strong',fmt(n));strong.id=id;
+    cell.append(part('span','summary-label',en,zh),strong);
+    return cell;
+  }));
+  $('#centerVisibleCount').textContent=fmt(modelGroups.length);
+  ui('mobileViewResults','View '+modelGroups.length+' models','查看 '+modelGroups.length+' 个车系');
+  updateStatus();
+}
+function render() {
+  $('#enumPopup').hidden=true;
+  syncConditions();
+  matches=findRows(rows,state);
+  modelGroups=groupModels(matches,state.cardOrder);
+  const columns=visibleColumns();
+  overview(columns);
+  comparison();
+  if (mode==='center') showCards();
+  else renderTable(columns);
+}
+function updateLayout() {
+  const isTable=mode==='table';
+  const workspace=$('#workspace');
+  workspace.className='workspace mode-'+mode+(collapsed?' side-panel-collapsed':'');
+  segment($('#centerMode'),!isTable);
+  segment($('#tableMode'),isTable);
+  for(const id of ['centerHero','cardToolbar','cardList','centerActions','mobileFilterActions']) $('#'+id).hidden=isTable;
+  $('#tableRegion').hidden=!isTable;
+  $('#toggleSidePanel').setAttribute('aria-expanded',String(!collapsed));
+  ui('toggleSidePanel',...(collapsed?['Show sidebar','显示侧栏']:['Hide sidebar','隐藏侧栏']));
+  $('#tableDisplayMode').value=allRows?'all':'paged';
+  $('#pageSize').disabled=$('#applyPageSize').disabled=allRows;
+}
+function changeMode(value) {
+  mode=value;
+  updateLayout();render();
+}
+function panelToggle(el) {
+  const target=$('#'+el.getAttribute('aria-controls'));
+  el.setAttribute('aria-expanded',String(!target.hidden));
+  label(el,...(target.hidden ? ['Expand','展开']:['Collapse','收起']));
+  el.onclick=()=>{target.hidden=!target.hidden;panelToggle(el);};
+}
+function renderMeta() {
+  const meta=$('#dataMeta');
+  meta.className='data-meta-grid';
+  const stamp=data.batch;
+  const time=/^\d{8}T\d{6}Z$/.test(stamp) ?
+    stamp.slice(0,4)+'-'+stamp.slice(4,6)+'-'+stamp.slice(6,8)+' '+stamp.slice(9,11)+':'+stamp.slice(11,13)+' UTC' : stamp;
+  meta.replaceChildren();
+  const add=(en,zh,v)=>{
+    const line=part('div','data-meta-item');
+    line.append(part('span','data-meta-label',en,zh),part('span','data-meta-value',String(v)));
+    meta.append(line);
+  };
+  add('Batch','数据批次',time);
+  if (view==='fleet') add('Register','登记时点',data.sources.bitre.observed);
+  else if (data.period) add('AU data','数据期次',data.period+' · '+(data.sources.kia?.observed || ''));
+  if (data.demo) add('Demo','演示数据','•');
+}
 function redraw() {
-  const fleet = view === 'fleet';
-  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en-AU';
-  document.title = 'AU Cars · ' + plain('Australian car specs and registrations','澳洲汽车参数与登记');
-  for (const el of document.querySelectorAll('[data-lang]')) el.setAttribute('aria-pressed',String(lang === el.dataset.lang));
-  label($('#credits'),'Data sources','数据来源');
-  label($('#specs-view'),'Vehicle specs','车型参数');
-  label($('#fleet-view'),'Registrations','在册车辆');
-  $('#views').hidden = !data.fleet?.length;
-  $('#views').setAttribute('aria-label',plain('Catalogue','车辆目录'));
-  $('#specs-view').setAttribute('aria-pressed',String(!fleet));
-  $('#fleet-view').setAttribute('aria-pressed',String(fleet));
-  label($('#heading'),...(fleet ? ['Registered passenger cars','乘用车登记统计'] : ['Compare car specs','澳洲车型参数对比']));
-  $('#scope').hidden = !data.fleet;
-  if (data.fleet) label($('#scope'),...(fleet
-    ? ['BITRE · '+data.sources.bitre.observed+' · Passenger cars built since 2022.',
-      '截至 2026 年 1 月 31 日，统计 2022 年起制造的在册乘用车。']
-    : ['Detailed Kia specifications and AAA EV Index summaries. Select a variant to see its equipment.',
-      '起亚澳洲版详细配置及 AAA 新能源简表。点击车型名查看参数，可按详细程度筛选。']));
-  label($('#search-label'),'Search','搜索');
-  $('#search').value = state.q;
-  $('#search').placeholder = fleet ? plain('Make / model','品牌 / 车系') : plain('Model / trim','车型 / 版本');
-  label($('#reset'),...(fleet ? ['Reset','重置'] : ['Restore defaults','恢复默认筛选']));
-  label($('#clear'),'Clear comparison','清空对比');
-  label($('#comparison-title'),'Selected variants','已选车型');
-  label($('#more'),'Show more','显示更多');
-  label($('#empty'),'No matches. Remove a filter or reset your search.','没有符合条件的车辆。可移除条件或重置筛选。');
-  $('#vehicles').setAttribute('aria-label',fleet ? plain('Registered cars','在册车辆') : plain('Vehicle variants','车型版本'));
-  quick();
-  buildCorePanel();
-  tools();
+  const fleet=view==='fleet';
+  document.documentElement.lang=lang==='zh'?'zh-CN':'en-AU';
+  document.title=plain('AU Cars · Vehicle specifications','澳洲车型配置表');
+  for(const el of document.querySelectorAll('[data-ui]')) label(el,...el.dataset.ui.split('|'));
+  for(const el of document.querySelectorAll('[data-lang]')) segment(el,el.dataset.lang===lang);
+  $('#views').hidden=!data.fleet?.length;
+  segment($('#specs-view'),!fleet);
+  segment($('#fleet-view'),fleet);
+  renderMeta();
+  ui('eyebrow',...(fleet?['BITRE · Australia','澳洲登记车系筛选']:['Australian vehicle catalogue','数据源车型筛选']));
+  ui('heading',...(fleet?['Registered passenger cars','乘用车登记统计']:['Find cars by features and specifications','按功能与核心配置快速找车']));
+  ui('intro',...(fleet?['Passenger cars built since 2022, grouped by model and fuel.','按车系、制造年份和动力类型查看在册车辆。']:
+    ['Filter models, then open a card to see matching variants.','先按条件筛选车系，点击车系卡片再查看符合条件的具体车型。']));
+  $('#globalSearch').value=state.q;
+  $('#globalSearch').placeholder=plain('Model or feature','车型、配置');
+  $('#columnSearch').placeholder=plain('Column name','配置名称');
+  $('#resetFilters').title=plain('Restore default filters','恢复默认筛选');
+  $('#resetFilters').setAttribute('aria-label',$('#resetFilters').title);
+  $('#saleScopeSection').hidden=fleet;
+  $('#coverage').replaceChildren(...[['','All vehicles','全部车型'],['Detailed','Detailed only','仅详细参数'],['Summary','Basic only','仅基础参数']].map(([v,en,zh])=>{
+    const b=action('segment',en,zh,()=>{update('coverage',v?{op:'any',values:[v]}:null);renderFieldEditor();});
+    b.value=v;return b;
+  }));
+  optionsFor($('#cardSortSelect'),cardOptions(),state.cardOrder);
+  optionsFor($('#tableDisplayMode'),[['paged','Paged','分页显示'],['all','All rows','单页全部']],allRows?'all':'paged');
+  ui('displayLabel',...(fleet?['Model display','车系显示方式']:['Variant display','SKU 显示方式']));
+  $('#fieldOperator').setAttribute('aria-label',plain('Match','筛选方式'));
+  $('#cardSortSelect').setAttribute('aria-label',plain('Card order','卡片排序'));
+  $('#cardList').setAttribute('aria-label',plain('Matching models','匹配车系结果'));
+  ui('historyStatus','Saved locally. Transfer a search with a code.','保存在当前浏览器，可用同步码跨站载入。');
+  ui('emptyState','No matches. Clear a filter or restore defaults.','没有匹配的数据，请清空筛选或恢复默认。');
+  $('#downloadList').replaceChildren();
+  for (const [scope,en,zh] of [['full','Full','完整'],['default','Default','默认筛选']]) {
+    for (const type of ['json','csv']) {
+      const ext=type.toUpperCase();
+      $('#downloadList').append(button(en+' '+ext,zh+' '+ext,()=>downloadFile(type,scope)));
+    }
+  }
+  for(const el of document.querySelectorAll('.panel-toggle')) panelToggle(el);
+  updateLayout();
+  renderCenterFilters();
+  renderFieldEditor();
+  historyList();
+  columnList();
+  sortLevels();
   render();
   sources();
 }
 function switchView(next) {
-  view = next;
-  activeTool = activeField = '';
-  views[view] ??= initView(view === 'fleet');
-  const current = views[view];
-  rows = current.indexed;
-  fields = current.visible;
-  state = current.config;
-  for (const f of fields) f.choices = current.choices[f.key];
-  limit = 50;
-  redraw();
+  view=next;
+  views[view] ??= initView(view==='fleet');
+  const current=views[view];
+  rows=current.indexed;
+  fields=current.visible;
+  state=current.config;
+  for (const f of definitions) f.choices=current.choices[f.key] || [];
+  activeCategory='';
+  $('#columnSearch').value=$('#historyName').value=$('#historySyncId').value='';
+  $('#fieldSelect').replaceChildren();
+  startOver();redraw();
 }
 function setup(catalogue) {
-  data = catalogue;
-  const saved = readLocal('language','both');
-  if (['both','en','zh'].includes(saved)) lang = saved;
-  for (const el of document.querySelectorAll('[data-lang]')) el.onclick = () => {
-    lang = el.dataset.lang;
-    storeLocal('language',lang);
-    redraw();
+  data=catalogue;
+  mobile=matchMedia('(max-width: 720px)');
+  mobile.addEventListener('change',()=>{renderCenterFilters();syncConditions();});
+  const saved=readLocal('language','both');
+  if (['both','en','zh'].includes(saved)) lang=saved;
+  for (const el of document.querySelectorAll('[data-lang]')) el.onclick=()=>{
+    lang=el.dataset.lang;storeLocal('language',lang);redraw();
   };
-  $('#specs-view').onclick = () => switchView('specs');
-  $('#close-sheet').onclick = () => $('#sheet').close();
-  $('#fleet-view').onclick = () => switchView('fleet');
-  $('#search').oninput = e => { state.q = e.target.value; limit = 50; render(); };
-  $('#more').onclick = () => { limit += 50; render(); };
-  $('#reset').onclick = resetView;
-  $('#clear-filters').onclick = clearFilters;
-  $('#core-title').onclick = () => {
-    const groups = $('#core-groups');
-    groups.hidden = !groups.hidden;
-    $('#core-title').setAttribute('aria-expanded',String(!groups.hidden));
+  $('#specs-view').onclick=()=>switchView('specs');
+  $('#fleet-view').onclick=()=>switchView('fleet');
+  $('#close-sheet').onclick=()=>$('#sheet').close();
+  $('#centerMode').onclick=()=>changeMode('center');
+  $('#tableMode').onclick=()=>changeMode('table');
+  $('#globalSearch').oninput=e=>{state.q=e.target.value;startOver();render();};
+  $('#resetFilters').onclick=$('#restoreCoreDefaults').onclick=$('#mobileRestoreDefaults').onclick=resetView;
+  $('#clearCoreFilters').onclick=clearFilters;
+  $('#applyFilterRefresh').onclick=()=>{startOver();redraw();};
+  $('#clear').onclick=()=>{selected.clear();render();};
+  $('#clearFieldFilters').onclick=()=>{
+    state.filters=Object.fromEntries(Object.entries(state.filters).filter(([k,r])=>r.core || k==='coverage'));
+    startOver();redraw();
   };
-  $('#clear').onclick = () => { selected.clear(); render(); };
+  $('#cardSortSelect').onchange=e=>{state.cardOrder=e.target.value;limit=30;render();};
+  $('#loadMoreCards').onclick=()=>{limit+=30;showCards();};
+  $('#mobileViewResults').onclick=()=>{$('#cardList').focus({preventScroll:true});$('#cardList').scrollIntoView({block:'start'});};
+  $('#toggleSidePanel').onclick=()=>{collapsed=!collapsed;updateLayout();};
+  $('#saveHistory').onclick=$('#saveLocal').onclick=saveCurrent;
+  $('#copySyncId').onclick=copyCode;
+  $('#loadHistory').onclick=loadCode;
+  $('#exportCsv').onclick=()=>downloadFile('csv','current');
+  $('#exportJson').onclick=()=>downloadFile('json','current');
+  $('#columnSearch').oninput=columnList;
+  $('#showCoreColumns').onclick=()=>{state.columns=[...views[view].initial.columns];columnList();render();};
+  $('#showAllColumns').onclick=()=>{state.columns=fields.map(f=>f.key);columnList();render();};
+  $('#clearSortLevels').onclick=()=>{state.order=[];page=1;sortLevels();render();};
+  const pageTo=n=>{page=n;render();$('#tableWrap').scrollTop=0;};
+  $('#applyPageSize').onclick=()=>{
+    const size=$('#pageSize');
+    if (!size.reportValidity() || !Number.isSafeInteger(size.valueAsNumber)) {size.value=pageSize;return;}
+    pageSize=size.valueAsNumber;pageTo(1);
+  };
+  $('#tableDisplayMode').onchange=e=>{allRows=e.target.value==='all';updateLayout();pageTo(1);};
+  $('#prevPage').onclick=()=>pageTo(page-1);
+  $('#nextPage').onclick=()=>pageTo(page+1);
+  $('#goPage').onclick=()=>{const jump=$('#pageJump');if(jump.reportValidity() && jump.value)pageTo(jump.valueAsNumber);};
+  $('#pageJump').onkeydown=e=>{if(e.key==='Enter') $('#goPage').click();};
+  $('#pageSize').onkeydown=e=>{if(e.key==='Enter') $('#applyPageSize').click();};
+  document.addEventListener('pointerdown',e=>{if(!$('#enumPopup').contains(e.target))$('#enumPopup').hidden=true;});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#enumPopup').hidden=true;});
+  $('#workspace').hidden=false;
   switchView('specs');
-  $('#filters').hidden = false;
+  const resize=new ResizeObserver(()=>{
+    document.documentElement.style.setProperty('--toolbar-height',(mobile.matches ? 0 : $('.topbar').offsetHeight+6)+'px');
+    measureHead();
+  });
+  resize.observe($('.topbar'));
+  resize.observe($('#tableHead'));
 }
-
 fetch('./catalogue.json', { cache: 'no-cache' }).then(response => {
   if (!response.ok) throw new Error('Catalogue unavailable');
   return response.json();
 }).then(setup).catch(() => {
-  label($('#status'),'The vehicle catalogue is currently unavailable.','暂时无法加载车辆数据。');
+  label($('#dataMeta'),'The vehicle catalogue is currently unavailable.','暂时无法加载车辆数据。');
 });

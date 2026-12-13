@@ -6,60 +6,164 @@
   <title>AU Cars · Australian car specs and registrations · 澳洲汽车参数与登记</title>
   <meta name="description" content="Compare Australian car dimensions, engines, economy, comfort and driver assistance across petrol, diesel, hybrid and electric cars. 澳洲汽车参数与配置筛选。">
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=5">
-  <script defer src="app.js?v=5"></script>
+  <link rel="stylesheet" href="styles.css?v=6">
+  <script defer src="app.js?v=6"></script>
 </head>
 <body>
-  <header><div class="wrap mast">
-    <div class="brand"><svg viewBox="0 0 44 28" aria-hidden="true"><path d="M3 21v-6l3-3 4-8h23l5 8 3 3v6h-4v4h-6v-4H13v4H7v-4zm3-9h32M9 16l5 1m21-1-5 1"/></svg>AU CARS</div>
-    <a id="credits" href="#sources"></a>
-    <div id="languages" role="group" aria-label="Language · 语言">
-      <button data-lang="both" aria-pressed="true">EN + 中文</button>
-      <button data-lang="en" aria-pressed="false">English</button>
-      <button data-lang="zh" aria-pressed="false">中文</button>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="brand-block">
+      <h1 data-ui="AU car finder|车型筛选中心"></h1>
+      <div class="data-meta" id="dataMeta" role="status">Loading vehicle specs… <small lang="zh-CN">正在加载车型参数…</small></div>
     </div>
-  </div></header>
-  <main class="wrap">
-    <nav id="views" hidden><button id="specs-view"></button><button id="fleet-view"></button></nav>
-    <div class="intro"><h1 id="heading"></h1><p id="scope"></p></div>
-    <section class="panel" id="filters" hidden>
-      <div class="quick" role="search">
-        <label class="find"><span id="search-label"></span><input id="search" type="search" autocomplete="off"></label>
-        <div id="ranges"></div>
-        <button id="reset"></button>
+    <div class="toolbar" aria-label="Tools · 工具栏">
+      <div class="segmented" id="modes" role="group" aria-label="Mode · 模式切换">
+        <button class="segment active" id="centerMode" data-ui="Filter centre|筛选中心"></button>
+        <button class="segment" id="tableMode" data-ui="Table / Advanced|数据表/高级模式"></button>
       </div>
-      <div id="core-panel" hidden>
-        <div class="core-head">
-          <button type="button" id="core-title" aria-expanded="false" aria-controls="core-groups"></button>
-          <p id="core-note"></p>
-          <button type="button" id="clear-filters"></button>
-        </div>
-        <div id="core-groups" hidden></div>
+      <label class="search-control"><span data-ui="Search|搜索"></span><input id="globalSearch" type="search" autocomplete="off"></label>
+      <button class="icon-button" id="resetFilters" type="button">↺</button>
+      <button class="text-button side-panel-toggle" id="toggleSidePanel" aria-expanded="true" aria-controls="sidePanel"></button>
+      <button class="text-button" id="saveHistory" data-ui="Save filters|保存筛选"></button>
+      <button class="text-button" id="exportCsv" data-ui="Export CSV|导出当前 CSV"></button>
+      <button class="text-button" id="exportJson" data-ui="Export JSON|导出当前 JSON"></button>
+      <div class="segmented" id="views" role="group" aria-label="Dataset · 数据集" hidden>
+        <button class="segment" id="specs-view" data-ui="Vehicle specs|车型参数"></button>
+        <button class="segment" id="fleet-view" data-ui="Registrations|在册车辆"></button>
       </div>
-      <div id="common"></div>
-      <div id="tools"></div>
-      <section id="drawer" hidden></section>
-      <div id="tags"></div>
-    </section>
-    <div class="status-bar">
-      <div id="status" role="status">Loading vehicle specs…<small lang="zh-CN">正在加载车型参数…</small></div>
-      <button id="clear" hidden></button>
+      <div class="segmented" id="languages" role="group" aria-label="Language · 语言">
+        <button class="segment active" data-lang="both">EN + 中文</button>
+        <button class="segment" data-lang="en">English</button>
+        <button class="segment" data-lang="zh">中文</button>
+      </div>
+    </div>
+  </header>
+  <main class="workspace mode-center" id="workspace" hidden>
+    <section class="summary-strip" id="summary" aria-label="Overview · 数据概览"></section>
+    <div id="factStats">
+      <span id="status" role="status"></span>
+      <button class="link-button" id="clear" data-ui="Clear comparison|清空对比" hidden></button>
+      <a href="#sources" data-ui="Sources|数据来源"></a>
     </div>
     <section id="comparison" hidden aria-labelledby="comparison-title">
-      <h2 id="comparison-title"></h2>
+      <h2 id="comparison-title" data-ui="Selected variants|已选车型"></h2>
       <div class="scroll"><table id="compare-table" aria-labelledby="comparison-title"></table></div>
     </section>
-    <div class="scroll"><table id="vehicles">
-      <thead><tr id="columns"></tr></thead>
-      <tbody id="results"></tbody>
-    </table></div>
-    <p id="empty" hidden></p>
-    <button id="more" hidden></button>
-    <dialog id="sheet" aria-labelledby="sheet-title">
-      <div class="sheet-top"><h2 id="sheet-title"></h2><button id="close-sheet"></button></div>
-      <div id="sheet-body"></div>
-    </dialog>
+    <section class="center-region" id="filterCenter">
+      <div class="center-hero" id="centerHero">
+        <div>
+          <span class="eyebrow" id="eyebrow"></span>
+          <h2 id="heading"></h2>
+          <p id="intro"></p>
+        </div>
+        <div class="center-count"><strong id="centerVisibleCount"></strong><span data-ui="Matching models|匹配车系"></span></div>
+      </div>
+      <div class="center-filters">
+        <section>
+          <div class="center-section-header">
+            <h3 data-ui="Core filters|核心条件"></h3>
+            <small id="coreNote"></small>
+            <div class="center-section-actions">
+              <button class="text-button" id="clearCoreFilters" data-ui="Clear filters|清空筛选条件"></button>
+              <button class="text-button" id="restoreCoreDefaults" data-ui="Restore defaults|恢复默认筛选条件"></button>
+            </div>
+          </div>
+          <div class="center-condition-list" id="centerConditionList"></div>
+        </section>
+        <section class="sale-scope" id="saleScopeSection">
+          <h3 data-ui="Core filters · Coverage|核心条件 · 参数范围"></h3>
+          <div class="segmented" id="coverage" role="group" aria-label="Coverage · 参数范围"></div>
+          <p class="scope-note" data-ui="Records with missing core specs stay in the results and are marked for review. Availability is unverified.|核心条件缺失时保留车型并标注待核实。澳洲来源未提供可靠的在售状态。"></p>
+        </section>
+      </div>
+      <div class="selected-tags-bar">
+        <div class="selected-tags" id="selectedTags" aria-label="Active filters · 已选条件"></div>
+        <button class="text-button apply-refresh-btn" id="applyFilterRefresh" data-ui="Refresh|应用刷新"></button>
+      </div>
+      <div class="mobile-filter-actions" id="mobileFilterActions">
+        <button id="mobileRestoreDefaults" data-ui="Reset|恢复默认"></button>
+        <button id="mobileViewResults" aria-controls="cardList"></button>
+      </div>
+      <div class="card-toolbar" id="cardToolbar"><label for="cardSortSelect" data-ui="Card order|卡片排序"></label><select id="cardSortSelect"></select></div>
+      <div class="card-list" id="cardList" tabindex="-1"></div>
+      <div class="center-actions" id="centerActions"><button class="text-button" id="loadMoreCards" data-ui="Load more|加载更多"></button></div>
+    </section>
+    <section class="table-region" id="tableRegion" hidden>
+      <div class="quick-filters">
+        <label><span id="displayLabel"></span><select id="tableDisplayMode"></select></label>
+        <label><span data-ui="Rows per page|每页条数"></span><input id="pageSize" type="number" min="1" step="1" value="100" list="pageSizeOptions"></label>
+        <datalist id="pageSizeOptions"><option value="20"><option value="50"><option value="100"><option value="200"><option value="500"></datalist>
+        <button class="text-button" id="applyPageSize" data-ui="Apply page size|应用每页条数"></button>
+        <span id="tableRenderStatus" role="status"></span>
+      </div>
+      <div class="custom-sort-panel" id="customSortPanel">
+        <h2 data-ui="Custom order|自定义排序"></h2>
+        <p data-ui="Add sort levels and list priority values separated by commas.|添加多个排序级别，可为每级填写按逗号分隔的关键字顺序。"></p>
+        <div id="customSortLevels"></div>
+        <div class="custom-sort-actions">
+          <button class="text-button" id="addSortLevel" data-ui="Add sort level|增加排序级别"></button>
+          <button class="text-button" id="clearSortLevels" data-ui="Clear order|清空排序"></button>
+        </div>
+      </div>
+      <div class="table-wrap" id="tableWrap">
+        <table id="carTable"><thead id="tableHead"></thead><tbody id="tableBody"></tbody></table>
+        <div class="empty-state" id="emptyState" hidden></div>
+      </div>
+      <footer class="pager" id="pager">
+        <button id="prevPage" data-ui="Previous|上一页"></button>
+        <span id="pageInfo"></span>
+        <label class="page-jump"><span data-ui="Page|跳至"></span><input id="pageJump" type="number" min="1" step="1" inputmode="numeric"></label>
+        <button id="goPage" data-ui="Go|跳转"></button><button id="nextPage" data-ui="Next|下一页"></button>
+      </footer>
+    </section>
+    <aside class="side-panel" id="sidePanel">
+      <section id="fieldFilterSection">
+        <div class="panel-title-row"><h2 data-ui="Field filters|字段筛选"></h2><button class="link-button panel-toggle" aria-controls="fieldFilterBody"></button></div>
+        <div id="fieldFilterBody">
+          <div class="field-filter">
+            <select id="fieldSelect"></select><select id="fieldOperator"></select>
+            <div id="fieldEntry"></div>
+            <div class="field-actions">
+              <button id="applyFieldFilter" data-ui="Apply|添加条件"></button>
+              <button id="applyObservedFieldFilter" data-ui="Has value|有有效值"></button>
+              <button id="clearFieldFilters" data-ui="Clear|清空筛选"></button>
+            </div>
+          </div>
+          <div class="active-filters" id="activeFilters"></div>
+        </div>
+      </section>
+      <section id="historySection">
+        <div class="panel-title-row"><h2 data-ui="Filter history|筛选历史"></h2><button class="link-button panel-toggle" aria-controls="historyBody"></button></div>
+        <div id="historyBody">
+          <label class="history-sync"><span data-ui="Search name|筛选名称"></span><input id="historyName" autocomplete="off"></label>
+          <label class="history-sync"><span data-ui="Transfer code|同步码"></span><input id="historySyncId" autocomplete="off"></label>
+          <div class="history-actions">
+            <button class="link-button" id="copySyncId" data-ui="Copy code|复制同步码"></button>
+            <button class="link-button" id="loadHistory" data-ui="Load|载入"></button>
+            <button class="link-button" id="saveLocal" data-ui="Save filters|保存筛选"></button>
+          </div>
+          <p class="history-status" id="historyStatus" role="status"></p>
+          <div class="history-list" id="historyList"></div>
+        </div>
+      </section>
+      <section>
+        <div class="panel-title-row"><h2 data-ui="Columns|显示列"></h2>
+          <div><button class="link-button" id="showCoreColumns" data-ui="Common|常用"></button><button class="link-button" id="showAllColumns" data-ui="All|全部"></button><button class="link-button panel-toggle" aria-controls="columnPanelBody"></button></div>
+        </div>
+        <div id="columnPanelBody">
+          <label class="column-search"><span data-ui="Find a column|查找列"></span><input id="columnSearch" type="search"></label>
+          <div class="column-list" id="columnList"></div>
+        </div>
+      </section>
+      <section><h2 data-ui="Data files|原始文件"></h2><div class="download-list" id="downloadList"></div></section>
+    </aside>
     <footer id="sources"></footer>
   </main>
+</div>
+<dialog id="sheet" aria-labelledby="sheet-title">
+  <div class="sheet-top"><h2 id="sheet-title"></h2><button class="text-button" id="close-sheet"></button></div>
+  <div id="sheet-body"></div>
+</dialog>
+<div class="enum-popup" role="dialog" id="enumPopup" hidden></div>
 </body>
 </html>
