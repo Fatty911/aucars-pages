@@ -3,39 +3,51 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AU Cars · Compare car specs</title>
-  <meta name="description" content="Compare Australian-market car specifications by model year and trim.">
+  <title>AU Cars · Australian car specs and registrations</title>
+  <meta name="description" content="Compare electric and plug-in hybrid cars sold in Australia. Explore registered passenger car models by fuel type.">
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
   <script defer src="app.js"></script>
 </head>
 <body>
-  <header><strong>AU CARS</strong><span>Australian vehicle catalogue</span></header>
+  <header><strong>AU CARS</strong><span>Australian vehicle catalogue</span><a href="#sources">Data sources</a></header>
   <main>
-    <h1>Compare car specs</h1>
+    <nav id="views" hidden aria-label="Catalogue">
+      <button type="button" id="specs-view" aria-pressed="true">Vehicle specs</button>
+      <button type="button" id="fleet-view" aria-pressed="false">Registrations</button>
+    </nav>
+    <h1 id="heading">Compare car specs</h1>
+    <p id="scope" hidden></p>
     <div class="filters" role="search">
       <label>Search <input id="search" type="search" placeholder="Make, model or trim"></label>
-      <label>Model year <select id="year"><option value="">All years</option></select></label>
-      <label>Max MSRP (AUD) <input id="budget" type="number" min="0" step="any" placeholder="Any price"></label>
-      <label>Sort by <select id="order">
+      <label id="year-label">Model year <select id="year"><option value="">All years</option></select></label>
+      <label>Powertrain <select id="fuel"><option value="">All types</option></select></label>
+      <label id="body-label">Body <select id="body"><option value="">All bodies</option></select></label>
+      <label id="budget-label">Max MSRP (AUD) <input id="budget" type="number" min="0" step="any" placeholder="Any price"></label>
+      <label id="order-label">Sort by <select id="order">
         <option value="name">Make and model</option>
+        <option value="price">Lowest list price</option>
+        <option value="range">Longest range</option>
         <option value="sources">Most sources</option>
         <option value="year">Newest first</option>
       </select></label>
+      <button id="reset" type="button">Reset</button>
     </div>
     <fieldset id="key-filter" hidden>
       <legend>Key types · match any</legend>
       <div id="key-options"></div>
     </fieldset>
-    <p id="status" role="status">Loading vehicle specs…</p>
+    <div class="status-bar"><p id="status" role="status">Loading vehicle specs…</p><button id="clear" type="button" hidden>Clear comparison</button></div>
     <section id="comparison" hidden aria-labelledby="comparison-title">
       <h2 id="comparison-title">Selected variants</h2>
       <div class="scroll"><table id="compare-table" aria-labelledby="comparison-title"></table></div>
     </section>
-    <div class="scroll"><table aria-label="Vehicle variants">
-      <thead><tr><th scope="col">Compare</th><th scope="col">Variant</th><th scope="col">Model year</th><th scope="col">Powertrain</th><th scope="col">Price (AUD)</th></tr></thead>
+    <div class="scroll"><table aria-label="Vehicle variants" id="vehicles">
+      <thead><tr id="columns"></tr></thead>
       <tbody id="results"></tbody>
     </table></div>
     <button id="more" type="button" hidden>Show more</button>
+    <footer id="sources"></footer>
   </main>
 </body>
 </html>
