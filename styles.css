@@ -1518,6 +1518,14 @@ a, .variant-link, .download-list button { color:var(--accent-strong); }
 .center-condition-item input::-webkit-inner-spin-button { appearance:none; }
 #saleScopeSection h3 { margin:0 0 6px; font-size:14px; }
 #saleScopeSection button { padding-block:4px; }
+#saleScopeSection #catalogueLabel { margin:12px 0 5px; }
+#catalogueList { display:flex; gap:6px; flex-wrap:wrap; }
+#catalogueList button { border-color:var(--border-strong); }
+.source-credit { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; font-size:13px; margin-bottom:8px; color:var(--muted); }
+.source-by-field { font-weight:400; font-size:11px; margin-top:3px; }
+.source-by-field small[lang] { display:none; }
+#sheet-body dd > div + div { border-top:1px dashed var(--border); margin-top:6px; padding-top:6px; }
+#sheet-body .fact-warning { background:#fff3dc; font-size:13px; padding:10px; }
 #selectedTags { gap:6px; }
 #selectedTags button { background:var(--accent-soft); color:var(--accent-strong); padding:5px 9px; font-size:12px; font-weight:650; border:0; border-radius:24px; }
 #selectedTags button:hover { box-shadow:inset 0 0 0 1px var(--accent); }

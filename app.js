@@ -176,9 +176,12 @@ const brands = {
   XPENG:'小鹏', ZEEKR:'极氪'
 };
 const meanings = {
-  EREV:'增程', Other:'其他',
+  'CarFitt Australia':'CarFitt 澳洲车型库','Australian BEV Directory':'澳洲纯电车型库',
+  'Supported':'支持', 'Not supported':'不支持', 'Ute':'皮卡','Wagon':'旅行车','Coupe':'轿跑',
+  'Cab chassis':'底盘车','Convertible':'敞篷车','People mover':'多座 MPV',
+  EREV:'增程', Other:'其他', Yes:'是',
   'Kia Australia':'起亚澳大利亚', Standard:'标配', 'Not fitted':'未配备', Detailed:'详细参数', Summary:'基础参数',
-  MHEV:'48V 轻混', Sedan:'三厢轿车', Hatchback:'两厢车', MacPherson:'麦弗逊', 'Multi-link':'多连杆',
+  MHEV:'轻混', Sedan:'三厢轿车', Hatchback:'两厢车', MacPherson:'麦弗逊', 'Multi-link':'多连杆',
   'Torsion beam':'扭力梁', '5MT':'5 速手动','4AT':'4 速自动','8AT':'8 速自动','6AT':'6 速自动',
   '8DCT':'8 速双离合','6DCT':'6 速双离合','7DCT':'7 速双离合', CVT:'无级变速',
   BEV:'纯电动', PHEV:'插电混动', HEV:'油电混动', 'BEV/FCEV':'纯电动或燃料电池',
@@ -210,7 +213,10 @@ function words(key, value) {
   return [en, Object.hasOwn(meanings, en) ? meanings[en] : undefined];
 }
 function title(row) {
-  return row.id.startsWith('aaa:') ? row.trim : [row.make, row.model, row.trim].join(' ');
+  if (row.id.startsWith('aaa:')) return row.trim;
+  const prefix = row.make+' '+row.model;
+  if (norm(row.trim).startsWith(norm(prefix)+' ')) return row.trim;
+  return norm(row.trim).startsWith(norm(row.model)+' ') ? row.make+' '+row.trim : prefix+' '+row.trim;
 }
 function names(row) {
   const en = title(row) + (row.model_year ? ' (' + row.model_year + ')' : '');
@@ -253,6 +259,31 @@ const groups = [
   ['Exterior & access','外观与进出'], ['Seats & climate','座椅与空调'], ['Cabin technology','座舱与多媒体']
 ];
 const definitions = [
+  ['engine_l',2,'Engine size (L)','发动机排量（升）',1],
+  ['turbo',2,'Turbocharged','涡轮增压'],
+  ['power_hp',2,'Power (hp)','功率（英制马力）',1],
+  ['reported_mass_kg',6,'Reported mass (kg)','来源所列质量（千克）',1],
+  ['usable_kwh',2,'Usable battery (kWh)','可用电量（度）',1],
+  ['gross_kwh',2,'Gross battery (kWh)','电池总容量（度）',1],
+  ['ac_kw',3,'AC charging (kW)','交流充电功率（千瓦）',1],
+  ['dc_kw',3,'DC charging (kW)','直流充电功率（千瓦）',1],
+  ['v2l',3,'Vehicle-to-load','对外放电'],
+  ['ex_lct_aud',1,'List before LCT (AUD)','未计豪车税标价（澳元）',1],
+  ['service_5yr_aud',1,'Five-year servicing (AUD)','五年保养费用（澳元）',1],
+  ...['NSW','VIC','QLD','WA','SA','TAS','ACT','NT'].map(code =>
+    ['da_'+code.toLowerCase(),1,code+' drive-away (AUD)',code+' 落地价（澳元）',1]),
+  ['pedestrian_aeb',8,'Pedestrian braking','行人自动紧急制动'],
+  ['connected_services',11,'Connected services','车联网服务'],
+  ['keyless_entry',9,'Keyless entry','无钥匙进入'],
+  ['power_seat',10,'Power seats','电动座椅'],
+  ['heated_seats',10,'Heated seats','座椅加热'],
+  ['ventilated_seats',10,'Ventilated seats','座椅通风'],
+  ['massage_seats',10,'Massaging seats','座椅按摩'],
+  ['apple_carplay',11,'Apple CarPlay','苹果 CarPlay'],
+  ['android_auto',11,'Android Auto','安卓 Auto'],
+  ['premium_audio',11,'Premium audio','高级音响'],
+  ['tow_hitch',7,'Tow hitch','拖车钩'],
+  ['led_headlights',9,'LED headlights','LED 前大灯'],
   ['make',0,'Make','品牌'], ['model',0,'Model','车系'], ['trim',0,'Variant','车型版本'],
   ['grade',0,'Grade','配置等级'],
   ['accel_s',2,'0–100 km/h (s)','百公里加速（秒）',1],
@@ -439,6 +470,10 @@ function assess(item, rules) {
   const pending = [];
   let checked = 0;
   for (const [key,rule] of rules) {
+    // A price before luxury car tax can rule out an over-budget version.
+    // It can never prove that the GST/LCT-inclusive MSRP meets the budget.
+    if (key==='msrp' && rule.op==='range' && valid(rule.max)
+        && item.values.ex_lct_aud?.some(n=>n>Number(rule.max))) return null;
     if (rule.core && coreByKey.has(key)) {
       if (!applicable(item,key)) continue;
       const values = item.values[key];
@@ -487,7 +522,8 @@ function entries(row, key, catalogue) {
   }).filter(valid));
 }
 function fieldCount(row) {
-  return uniq(row.observations.flatMap(o => Object.keys(o.specs).filter(k => valid(o.specs[k])))).length;
+  const keys=row.observations.flatMap(o => Object.keys(o.specs).filter(k => valid(o.specs[k])));
+  return uniq(keys.map(k=>k.startsWith('da_')?'regional_price':k)).length;
 }
 function indexRow(row, catalogue) {
   const values = {}, search = [];
@@ -576,33 +612,33 @@ function basicConditions(filters) {
 const hierarchy = [
   ['Basic information','基本信息',[
     ['Vehicle identity','车型身份','trim make model model_year grade body seats coverage count source sources'],
-    ['Pricing','价格与销售','msrp drive price_basis price_location']]],
+    ['Pricing','价格与销售','msrp drive price_basis price_location ex_lct_aud service_5yr_aud da_nsw da_vic da_qld da_wa da_sa da_tas da_act da_nt']]],
   ['Powertrain','动力参数',[
     ['Acceleration','加速性能','accel_s'],['Range','续航里程','range_km test_cycle'],
     ['Top speed','最高车速','top_kmh'],['Energy type','动力与能源','powertrain'],
-    ['Engine','发动机','displacement_cc cylinders bore_mm stroke_mm compression engine_kw torque_nm'],
-    ['Motors & output','电机及系统功率','power_kw motor_kw motor_nm rear_motor_kw rear_motor_nm system_kw system_nm battery_kwh battery_v'],
+    ['Engine','发动机','displacement_cc cylinders engine_l turbo power_hp bore_mm stroke_mm compression engine_kw torque_nm'],
+    ['Motors & output','电机及系统功率','power_kw motor_kw motor_nm rear_motor_kw gross_kwh usable_kwh rear_motor_nm system_kw system_nm battery_kwh battery_v'],
     ['Efficiency','能耗与排放','fuel_l_100km urban_l extra_l tank_l co2 energy_kwh_100km'],
-    ['Charging','充电','minutes window from_pct to_pct charger_kw charger_v added_km charge']]],
+    ['Charging','充电','minutes window from_pct ac_kw dc_kw v2l to_pct charger_kw charger_v added_km charge']]],
   ['Driver assistance','辅助/操控',[
     ['Intelligent driving','智能驾驶','city_noa adaptive_cruise lane_keep lane_follow blind_assist blind_detect speed_assist fatigue_alert cabin_camera'],
-    ['Safety & braking','安全与制动辅助','sentry pressure_display tpms aeb abs esc multi_brake rear_cross reverse_brake exit_warning child_lock isofix front_airbags side_airbags curtain centre_airbag knee_airbag'],
+    ['Safety & braking','安全与制动辅助','sentry pressure_display tpms pedestrian_aeb aeb abs esc multi_brake rear_cross reverse_brake exit_warning child_lock isofix front_airbags side_airbags curtain centre_airbag knee_airbag'],
     ['Parking','泊车辅助','parking_sensors side_sensors around_camera blind_camera rear_camera remote_park'],
     ['Crash testing','碰撞测试','rating stars rating_year van_score safety']]],
   ['Exterior & security','外部/防盗',[
-    ['Remote access','远程 / 钥匙','remote_start app_control phone_key smart_key remote_lock key_types'],
-    ['Body & equipment','车身与外部配置','length_mm height_mm kerb_kg drag_cd width_mm wheelbase_mm clearance_mm tare_kg max_kerb_kg gvm_kg braked_kg unbraked_kg powered_boot sliding_doors sunroof roof_glass']]],
+    ['Remote access','远程 / 钥匙','remote_start app_control phone_key smart_key remote_lock keyless_entry key_types'],
+    ['Body & equipment','车身与外部配置','length_mm height_mm kerb_kg drag_cd width_mm wheelbase_mm clearance_mm tare_kg max_kerb_kg reported_mass_kg gvm_kg braked_kg unbraked_kg powered_boot sliding_doors sunroof roof_glass']]],
   ['Seats','座椅',[
-    ['Seat memory','座椅记忆','driver_memory'],['Seats & space','座椅与空间','flat_front driver_electric passenger_electric heated_front heated_rear cooled_front boot_l boot_five_l boot_folded_l']]],
-  ['Lighting','灯光',[['Exterior lights','灯光功能','auto_lights high_beam day_lights fog_led']]],
+    ['Seat memory','座椅记忆','driver_memory'],['Seats & space','座椅与空间','flat_front driver_electric passenger_electric power_seat heated_seats ventilated_seats massage_seats heated_front heated_rear cooled_front boot_l boot_five_l boot_folded_l']]],
+  ['Lighting','灯光',[['Exterior lights','灯光功能','auto_lights high_beam day_lights led_headlights fog_led']]],
   ['Glass & mirrors','玻璃/视镜',[
     ['Mirrors','后视镜','mirror_memory heated_mirror'],['Wipers','雨刷','rain_sensor'],['Glazing','车窗','privacy_glass sun_blinds']]],
   ['Chassis','底盘与操控',[
-    ['Driving & braking','行驶与制动','drivetrain rear_steer turn_radius_m transmission front_axle rear_axle front_disc rear_disc auto_hold'],
+    ['Driving & braking','行驶与制动','drivetrain rear_steer turn_radius_m transmission front_axle rear_axle front_disc rear_disc tow_hitch auto_hold'],
     ['Wheels & tyres','车轮与轮胎','tyre_mm profile_pct wheel_in']]],
   ['Interior & comfort','内饰与舒适',[
     ['Climate control','空调与空气','bev_heat_pump dual_climate rear_climate rear_vents heated_wheel'],
-    ['Cabin & media','座舱与多媒体','hud wireless_charging carplay android dab navigation speakers']]],
+    ['Cabin & media','座舱与多媒体','hud wireless_charging carplay android dab connected_services apple_carplay android_auto premium_audio navigation speakers']]],
   ['Registrations','在册车辆',[
     ['Fleet composition','登记统计','built fuels registrations total']]]
 ];
@@ -613,9 +649,9 @@ for (const [en,zh,parts] of hierarchy) {
   }
 }
 const price = {key:'price_aud',en:'Price (AUD)',zh:'价格（澳元）'};
-const basicColumns = ['trim','powertrain','drivetrain','length_mm','height_mm','kerb_kg','msrp','drive','price_basis',
-  'model_year','seats','body','transmission','displacement_cc','engine_kw','torque_nm','system_kw','fuel_l_100km',
-  'range_km','battery_kwh','energy_kwh_100km','minutes','window','charger_kw','safety','wheelbase_mm','boot_l',
+const basicColumns = ['trim','powertrain','drivetrain','length_mm','height_mm','kerb_kg','msrp','da_nsw','drive','price_basis',
+  'model_year','seats','body','transmission','displacement_cc','engine_l','engine_kw','power_hp','torque_nm','system_kw','fuel_l_100km',
+  'range_km','battery_kwh','usable_kwh','dc_kw','accel_s','energy_kwh_100km','minutes','window','charger_kw','safety','wheelbase_mm','boot_l',
   'around_camera','adaptive_cruise','heated_front','cooled_front','driver_memory','rain_sensor','auto_lights','source','registrations'];
 function defaults(fleet) {
   return {q:'',filters:fleet ? {} : initialConditions(),order:[fleet ? {field:'total',dir:'desc'} : {field:'msrp',dir:'asc'}],
@@ -814,6 +850,9 @@ function syncConditions() {
     const selected = state.filters.coverage?.values;
     segment(b,b.value ? selected?.includes(b.value)===true : !selected);
   }
+  for (const b of document.querySelectorAll('#catalogueList button')) {
+    segment(b,state.filters.source?.values?.includes(b.value)===true);
+  }
 }
 function bindRange(box, f, core=false) {
   const rule = state.filters[f.key];
@@ -890,6 +929,10 @@ function metadata(items,keys) {
     } else strings = [0,1].map(i=>values.map(v=>words(key,v)[i]||words(key,v)[0]).join(' / '));
     meta.append(bi('span',...strings));
   }
+  if (!items[0].row.fuels && !items.some(item=>item.values.msrp.length || item.values.drive.length)) {
+    const nsw=items.flatMap(item=>item.values.da_nsw);
+    if (nsw.length) meta.append(bi('span','NSW drive-away '+priceSpan(nsw),'新州落地价 '+priceSpan(nsw)));
+  }
   return meta;
 }
 function sourceDetails(row) {
@@ -899,6 +942,7 @@ function sourceDetails(row) {
   else for (const obs of row.observations) {
     const s = evidence(data,obs);
     details.append(linkFor(s.name,s.url));
+    if (obs.date) details.append(element('small',' · '+obs.date));
   }
   return details;
 }
@@ -926,6 +970,7 @@ function variantLink(item) {
   const open = action('variant-link',...names(item.row),()=>openSheet(item.row));
   const n = fieldCount(item.row);
   open.append(part('span','spec-link',n+' specs ›',n+' 项参数'));
+  if (priceWarning(item.row)) open.append(part('span','fact-warning','Check prices','价格有差异'));
   if (item.pending.length) open.append(part('span','pending-flag',item.pending.length+' to verify',item.pending.length+' 项待核实'));
   return open;
 }
@@ -1365,6 +1410,7 @@ function linkFor(name,url) {
 }
 function report(specs, key) {
   const value = specs[key];
+  if (key.startsWith('da_') || key==='ex_lct_aud' || key==='service_5yr_aud') return [aud.format(value)];
   if (key === 'price_aud') {
     const [en,zh] = words('price_basis',specs.price_basis);
     const location = specs.price_location ? ', ' + specs.price_location : '';
@@ -1377,10 +1423,25 @@ function report(specs, key) {
 }
 function evidence(catalogue, obs) {
   const source = catalogue.sources[obs.source];
+  if (obs.source === 'carfitt' && /^[a-z0-9-]+$/.test(obs.slug || '')) {
+    return {name:source.name, url:'https://carfitt.com/au/cars/'+obs.slug+'/'};
+  }
   if (obs.source === 'kia' && /^[a-z0-9-]+$/.test(obs.series || '')) {
     return {name:source.name, url:'https://www.kia.com/au/cars/' + obs.series + '/features.html'};
   }
   return source;
+}
+function supplier(obs,field) {
+  const url=obs.references?.[obs.ref_index?.[field]];
+  if (obs.source==='bevdir' && typeof url==='string' && url.startsWith('https://')) {
+    return linkFor(plain('Manufacturer','车厂原始资料'),url);
+  }
+  return null;
+}
+function priceWarning(row) {
+  const specs=row.observations.map(o=>o.specs);
+  const prices=specs.filter(s=>s.price_basis==='msrp_excl_on_roads').map(s=>s.price_aud).filter(valid);
+  return uniq(prices).length>1 || specs.some(s=>valid(s.ex_lct_aud) && prices.some(v=>v<s.ex_lct_aud));
 }
 function specCell(catalogue, variant, field) {
   const cell = element('td'), list = element('ul');
@@ -1397,6 +1458,8 @@ function specCell(catalogue, variant, field) {
     const {name,url} = evidence(catalogue,obs);
     const li = element('li');
     li.append((lang === 'zh' && zh ? zh : en) + ' · ',linkFor(name,url));
+    const original=supplier(obs,field);
+    if (original) li.append(' · ',original);
     if (lang === 'both' && zh && en !== zh) li.append(element('small',zh));
     if (obs.batch && obs.batch !== catalogue.batch) li.append(' · ' + plain('from','来自') + ' ' + obs.batch.slice(0,8));
     list.append(li);
@@ -1422,8 +1485,14 @@ function openSheet(variant) {
   box.replaceChildren();
   for (const obs of variant.observations) {
     const source = evidence(data,obs);
-    box.append(linkFor(source.name,source.url));
+    const line=part('div','source-credit');
+    line.append(linkFor(source.name,source.url));
+    if (obs.date) line.append(element('span',obs.date));
+    if (obs.price_date) line.append(bi('span','Price date '+obs.price_date,'价格日期 '+obs.price_date));
+    box.append(line);
   }
+  if (priceWarning(variant)) box.append(part('p','fact-warning','Published prices differ. Check the date and tax basis for each source.',
+    '来源价格有差异，请核对报价日期、税费口径和版本。'));
   const pending = assess(indexRow(variant,data),Object.entries(state.filters))?.pending || [];
   if (pending.length) {
     const note = element('div');
@@ -1437,12 +1506,25 @@ function openSheet(variant) {
   for (const [group, items] of detailGroups()) {
     const grid = element('dl');
     for (const f of items) {
-      const parts = variant.observations.filter(o => valid(o.specs[f.key])).map(o => report(o.specs,f.key));
+      const facts=variant.observations.filter(o=>valid(o.specs[f.key]));
+      const parts=facts.map(o=>report(o.specs,f.key));
       if (f.key === 'model_year' && variant.model_year) parts.push([String(variant.model_year)]);
       if (f.key === 'registrations' && variant.registrations) parts.push([fmt(variant.registrations.count) + ' · ' + variant.registrations.fuel]);
       if (!parts.length) continue;
       const dd = element('dd');
-      for (const pair of parts) dd.append(bi('div',...pair));
+      parts.forEach((pair,i)=>{
+        const entry=bi('div',...pair);
+        const obs=facts[i];
+        if (obs && (variant.observations.length>1 || ['carfitt','bevdir'].includes(obs.source))) {
+          const ref=evidence(data,obs);
+          const attribution=part('div','source-by-field');
+          attribution.append(linkFor(ref.name,ref.url));
+          const original=supplier(obs,f.key);
+          if (original) attribution.append(' · ',original);
+          entry.append(attribution);
+        }
+        dd.append(entry);
+      });
       grid.append(bi('dt',f.en,f.zh),dd);
     }
     if (grid.childElementCount) box.append(bi('h3',...group),grid);
@@ -1482,7 +1564,7 @@ function tableValue(item,key) {
   const cell = element('td');
   for (const v of item.values[key]) {
     const text = ['total','registrations'].includes(key) ? [fmt(v)] :
-      ['msrp','drive'].includes(key) ? [aud.format(v)] : words(key,v);
+      ['msrp','drive','ex_lct_aud','service_5yr_aud'].includes(key) || key.startsWith('da_') ? [aud.format(v)] : words(key,v);
     if (key === 'fuels') text[0] += ' · ' + fmt(row.fuels[v]);
     if (key === 'fuels' && text[1]) text[1] += ' · ' + fmt(row.fuels[v]);
     const el = bi('div',...text);
@@ -1495,7 +1577,13 @@ function tableValue(item,key) {
 function sources() {
   const box = $('#sources');
   box.replaceChildren(bi('h2','Data sources','数据来源'));
-  const {aaa,bitre,kia} = data.sources;
+  const {aaa,bitre,kia,carfitt,bevdir} = data.sources;
+  if (carfitt) box.append(linkFor(carfitt.name,carfitt.url),bi('p',carfitt.observed+
+    ' · Australian trim specifications and regional prices. Open a variant for its CarFitt page and price date. State prices are separate from MSRP. Inferred prices, estimated figures and unreported equipment are omitted. Reported mass is not treated as kerb weight.',
+    carfitt.observed+' · 澳洲各版本参数及分地区报价。点击车型查看 CarFitt 车系页和报价日期。各州落地价独立列示，排除倒推指导价、估算参数及未确认的配置。来源未明确口径的质量不用于整备质量筛选。'));
+  if (bevdir) box.append(linkFor(bevdir.name,bevdir.url),bi('p',
+    'Australian BEV Directory · Manufacturer-attributed specifications only. Open a variant to see the original reference for each figure. Compare range on the same test cycle.',
+    '澳洲纯电车型库，仅采用标明车厂来源且置信度高的参数。详情逐项附原始链接。续航需按相同工况比较。'));
   if (kia) box.append(linkFor(kia.name,kia.url),bi('p',
     'Australian MY2026 and MY2027 grade specifications. Equipment varies by trim. Select a variant to view its specifications and source. Missing values have no verified entry.',
     '澳洲 2026 和 2027 年款分版本参数。点击车型名称查看已核实的参数和来源。缺失值表示暂无记录。'));
@@ -1556,6 +1644,8 @@ function renderEvidence(gaps) {
           redraw();
         }));
     }
+    if (!matches.length && Object.keys(state.filters).length) row.append(action('text-button',
+      'Clear filters · all '+fmt(rows.length)+' variants','清空筛选，浏览全部 '+fmt(rows.length)+' 个版本',clearFilters));
     panel.append(row);
   }
   if (oneMissing.length) {
@@ -1674,6 +1764,7 @@ function renderMeta() {
   };
   add('Batch','数据批次',time);
   if (view==='fleet') add('Register','登记时点',data.sources.bitre.observed);
+  else if (data.sources.carfitt) add('CarFitt','车型库',data.sources.carfitt.observed);
   else if (data.period) add('AU data','数据期次',data.period+' · '+(data.sources.kia?.observed || ''));
   if (data.demo) add('Demo','演示数据','•');
 }
@@ -1697,6 +1788,20 @@ function redraw() {
   $('#resetFilters').title=plain('Restore default filters','恢复默认筛选');
   $('#resetFilters').setAttribute('aria-label',$('#resetFilters').title);
   $('#saleScopeSection').hidden=fleet;
+  const directories=['carfitt','bevdir','kia','aaa'].filter(id=>data.sources[id]);
+  $('#catalogueLabel').hidden=!directories.length;
+  $('#catalogueList').replaceChildren(...directories.map(id=>{
+    const name=data.sources[id].name;
+    const n=data.variants.filter(v=>v.observations.some(o=>o.source===id)).length;
+    const b=action('segment',name+' · '+n,(words('source',name)[1]||name)+' · '+n,()=>{
+      const values = new Set(state.filters.source?.values || []);
+      if (values.has(name)) values.delete(name); else values.add(name);
+      update('source',values.size ? {op:'any',values:[...values]} : null);
+      renderFieldEditor();
+    });
+    b.value=name;
+    return b;
+  }));
   $('#coverage').replaceChildren(...[['','All vehicles','全部车型'],['Detailed','Detailed only','仅详细参数'],['Summary','Basic only','仅基础参数']].map(([v,en,zh])=>{
     const b=action('segment',en,zh,()=>{update('coverage',v?{op:'any',values:[v]}:null);renderFieldEditor();});
     b.value=v;return b;
