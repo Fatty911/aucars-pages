@@ -3,50 +3,50 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AU Cars · Australian car specs and registrations</title>
-  <meta name="description" content="Compare electric and plug-in hybrid cars sold in Australia. Explore registered passenger car models by fuel type.">
+  <title>AU Cars · Australian car specs and registrations · 澳洲汽车参数与登记</title>
+  <meta name="description" content="Compare Australian vehicle variants by price, range, charging and ANCAP rating. 按价格、续航、充电和安全评级筛选澳洲车型。">
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css">
-  <script defer src="app.js"></script>
+  <link rel="stylesheet" href="styles.css?v=2">
+  <script defer src="app.js?v=2"></script>
 </head>
 <body>
-  <header><strong>AU CARS</strong><span>Australian vehicle catalogue</span><a href="#sources">Data sources</a></header>
-  <main>
-    <nav id="views" hidden aria-label="Catalogue">
-      <button type="button" id="specs-view" aria-pressed="true">Vehicle specs</button>
-      <button type="button" id="fleet-view" aria-pressed="false">Registrations</button>
-    </nav>
-    <h1 id="heading">Compare car specs</h1>
-    <p id="scope" hidden></p>
-    <div class="filters" role="search">
-      <label>Search <input id="search" type="search" placeholder="Make, model or trim"></label>
-      <label id="year-label">Model year <select id="year"><option value="">All years</option></select></label>
-      <label>Powertrain <select id="fuel"><option value="">All types</option></select></label>
-      <label id="body-label">Body <select id="body"><option value="">All bodies</option></select></label>
-      <label id="budget-label">Max MSRP (AUD) <input id="budget" type="number" min="0" step="any" placeholder="Any price"></label>
-      <label id="order-label">Sort by <select id="order">
-        <option value="name">Make and model</option>
-        <option value="price">Lowest list price</option>
-        <option value="range">Longest range</option>
-        <option value="sources">Most sources</option>
-        <option value="year">Newest first</option>
-      </select></label>
-      <button id="reset" type="button">Reset</button>
+  <header><div class="wrap mast">
+    <div class="brand"><svg viewBox="0 0 44 28" aria-hidden="true"><path d="M3 21v-6l3-3 4-8h23l5 8 3 3v6h-4v4h-6v-4H13v4H7v-4zm3-9h32M9 16l5 1m21-1-5 1"/></svg>AU CARS</div>
+    <a id="credits" href="#sources"></a>
+    <div id="languages" role="group" aria-label="Language · 语言">
+      <button data-lang="both" aria-pressed="true">EN + 中文</button>
+      <button data-lang="en" aria-pressed="false">English</button>
+      <button data-lang="zh" aria-pressed="false">中文</button>
     </div>
-    <fieldset id="key-filter" hidden>
-      <legend>Key types · match any</legend>
-      <div id="key-options"></div>
-    </fieldset>
-    <div class="status-bar"><p id="status" role="status">Loading vehicle specs…</p><button id="clear" type="button" hidden>Clear comparison</button></div>
+  </div></header>
+  <main class="wrap">
+    <nav id="views" hidden><button id="specs-view"></button><button id="fleet-view"></button></nav>
+    <div class="intro"><h1 id="heading"></h1><p id="scope"></p></div>
+    <section class="panel" id="filters" hidden>
+      <div class="quick" role="search">
+        <label class="find"><span id="search-label"></span><input id="search" type="search" autocomplete="off"></label>
+        <div id="ranges"></div>
+        <button id="reset"></button>
+      </div>
+      <div id="common"></div>
+      <div id="tools"></div>
+      <section id="drawer" hidden></section>
+      <div id="tags"></div>
+    </section>
+    <div class="status-bar">
+      <div id="status" role="status">Loading vehicle specs…<small lang="zh-CN">正在加载车型参数…</small></div>
+      <button id="clear" hidden></button>
+    </div>
     <section id="comparison" hidden aria-labelledby="comparison-title">
-      <h2 id="comparison-title">Selected variants</h2>
+      <h2 id="comparison-title"></h2>
       <div class="scroll"><table id="compare-table" aria-labelledby="comparison-title"></table></div>
     </section>
-    <div class="scroll"><table aria-label="Vehicle variants" id="vehicles">
+    <div class="scroll"><table id="vehicles">
       <thead><tr id="columns"></tr></thead>
       <tbody id="results"></tbody>
     </table></div>
-    <button id="more" type="button" hidden>Show more</button>
+    <p id="empty" hidden></p>
+    <button id="more" hidden></button>
     <footer id="sources"></footer>
   </main>
 </body>
