@@ -121,7 +121,7 @@ const selected = new Set();
 let lang = 'both';
 let data, rows, fields, state, view = 'specs', mode = 'center', limit = 30;
 let page=1, pageSize=100, allRows=false, collapsed=false, activeCategory='', mobile;
-let matches=[], modelGroups=[];
+let matches=[], modelGroups=[], oneMissing=[];
 const expanded=new Set();
 const views = {};
 
@@ -433,25 +433,29 @@ function applicable(item, key) {
   const power = item.values.powertrain;
   if (!power.length) return true;
   if (key === 'bev_heat_pump') return power.includes('BEV');
-  if (key === 'range_km') return power.some(v => ['BEV','PHEV','EREV'].includes(v));
   return true;
 }
 function assess(item, rules) {
   const pending = [];
+  let checked = 0;
   for (const [key,rule] of rules) {
     if (rule.core && coreByKey.has(key)) {
       if (!applicable(item,key)) continue;
       const values = item.values[key];
       if (!values.length) {
+        // A combustion-only powertrain cannot satisfy an EV range requirement.
+        if (key==='range_km' && Number(rule.min)>0 && item.values.powertrain.length &&
+            item.values.powertrain.every(v=>['Diesel','Petrol','HEV','MHEV'].includes(v))) return null;
         pending.push(key);
         continue;
       }
       // Mixed reports must not hide explicit negative evidence.
       if (rule.op === 'any' && !values.every(v => rule.values.includes(v))) return null;
+      checked++;
     }
     if (!filterField(item,key,rule)) return null;
   }
-  return pending;
+  return {pending,checked};
 }
 const options = {
   any:['Any selected','任选其一'], range:['Range','范围'], contains:['Contains','包含'],
@@ -526,17 +530,23 @@ function subsetFleet(item, filters) {
   if (!total) return null;
   return {...item, row:{...item.row,fuels,total},values:{...item.values,fuels:Object.keys(fuels),built:uniq(years),total:[total]}};
 }
-function findRows(source, config) {
+function classifyRows(source, config) {
   const terms = norm(config.q).split(/\s+/);
   const rules = Object.entries(config.filters);
   const filtered = [];
+  const review = [];
+  const gaps = [];
   for (const original of source) {
     const item = subsetFleet(original,config.filters);
     if (!item || !terms.every(term => item.search.includes(term))) continue;
-    const pending = assess(item,rules);
-    if (pending) filtered.push({...item,pending});
+    const result = assess(item,rules);
+    if (!result) continue;
+    const {pending,checked} = result;
+    if (!pending.length) filtered.push({...item,pending});
+    else if (pending.length === 1 && checked > 0) review.push({...item,pending});
+    else gaps.push(pending);
   }
-  return CarsCore.sortRows(filtered,config.order,item => item.values.sources[0] || 0,(a,b,level) => {
+  const exact = CarsCore.sortRows(filtered,config.order,item => item.values.sources[0] || 0,(a,b,level) => {
     const x = a.values[level.field][0], y = b.values[level.field][0];
     if (!valid(x) || !valid(y)) return Number(!valid(x))-Number(!valid(y));
     const custom = level.priority;
@@ -551,6 +561,16 @@ function findRows(source, config) {
     const delta = typeof x === 'number' ? x-y : x.localeCompare(y,'en-AU',{numeric:true});
     return level.dir === 'asc' ? delta : -delta;
   },'sources');
+  return {exact,review,gaps};
+}
+function findRows(source, config) {
+  return classifyRows(source,config).exact;
+}
+function basicConditions(filters) {
+  const basic = ['powertrain','msrp','range_km'];
+  if (!basic.every(k=>filters[k]?.core)) return null;
+  const keep = Object.entries(filters).filter(([k,v])=>!v.core || basic.includes(k));
+  return keep.length < Object.keys(filters).length ? Object.fromEntries(keep) : null;
 }
 // Match the public crawl_cars page hierarchy, retaining AU field names and units.
 const hierarchy = [
@@ -1404,7 +1424,7 @@ function openSheet(variant) {
     const source = evidence(data,obs);
     box.append(linkFor(source.name,source.url));
   }
-  const pending = assess(indexRow(variant,data),Object.entries(state.filters)) || [];
+  const pending = assess(indexRow(variant,data),Object.entries(state.filters))?.pending || [];
   if (pending.length) {
     const note = element('div');
     note.className = 'pending-notice';
@@ -1499,15 +1519,79 @@ function cardOptions() {
     ['total:desc','Most registrations','登记数量 从多到少'],['model:asc','Model A–Z','车系名 A–Z']]
     .filter(([value])=>value==='default'||fields.includes(byKey[value.split(':')[0]]));
 }
+function renderEvidence(gaps) {
+  const panel=$('#evidence');
+  const priorOpen = new Set([...panel.querySelectorAll('details[open]')].map(node=>node.id));
+  panel.replaceChildren();
+  panel.hidden = view==='fleet' || !(gaps.length || oneMissing.length);
+  if (panel.hidden) return;
+  if (gaps.length) {
+    const row=part('div','gap-row');
+    const details=element('details');
+    details.id='missingBreakdown';
+    details.open=priorOpen.has(details.id);
+    const counts=gaps.map(keys=>keys.length);
+    const low=Math.min(...counts), high=Math.max(...counts);
+    const range=low===high ? String(low) : low+'–'+high;
+    details.append(bi('summary',
+      fmt(gaps.length)+' excluded for missing data · '+range+' missing '+(high===1?'spec':'specs')+' each',
+      fmt(gaps.length)+' 个版本因资料不足被排除，每个缺 '+range+' 项'));
+    const tally = new Map();
+    for (const keys of gaps) {
+      for (const key of keys) tally.set(key,(tally.get(key)||0)+1);
+    }
+    const list=part('ul','gap-list');
+    for (const [key,n] of [...tally].sort((a,b)=>b[1]-a[1])) {
+      list.append(bi('li',byKey[key].en+' · '+fmt(n),byKey[key].zh+' · '+fmt(n)+' 个版本'));
+    }
+    details.append(list);
+    row.append(details);
+    const filters=basicConditions(state.filters);
+    if (!matches.length && filters) {
+      const count=findRows(rows,{...state,filters}).length;
+      if (count) row.append(action('text-button basic-search',
+        'Use powertrain, MSRP and range ('+count+')','只筛动力、指导价和续航（'+count+' 款）',()=>{
+          state.filters=filters;
+          startOver();
+          redraw();
+        }));
+    }
+    panel.append(row);
+  }
+  if (oneMissing.length) {
+    const details=element('details');
+    details.id='singleMissing';
+    details.open=priorOpen.has(details.id);
+    details.append(bi('summary',
+      'Review separately · '+oneMissing.length+' missing one spec, excluded from matches and current exports',
+      '另有 '+oneMissing.length+' 个版本仅缺一项，待核实，不计入匹配和当前导出'));
+    const list=part('ul','review-list');
+    // Build long candidate lists only if the visitor opens the disclosure.
+    function fill() {
+      if (!details.open || list.childElementCount) return;
+      for (const item of oneMissing) {
+        const f=byKey[item.pending[0]];
+        const line=element('li');
+        line.append(action('variant-link',...names(item.row),()=>openSheet(item.row)),
+          bi('span','Missing '+f.en,'缺少'+f.zh));
+        list.append(line);
+      }
+    }
+    details.ontoggle=fill;
+    details.append(list);
+    panel.append(details);
+    fill();
+  }
+}
 function updateStatus() {
-  const review = matches.filter(item=>item.pending.length).length;
+  const review = oneMissing.length;
   const count = fmt(matches.length);
   if (view==='fleet') {
     const n=fmt(matches.reduce((acc,item)=>acc+item.row.total,0));
     ui('status',count+' models · '+n+' registered vehicles',count+' 个车系 · '+n+' 辆在册车辆');
   } else {
-    ui('status',count+' variants · '+review+' to verify · '+selected.size+' of 3 selected',
-      count+' 个版本 · '+review+' 个版本有待核实项 · 已选 '+selected.size+' / 3 个对比');
+    ui('status',count+' matches · '+review+' for review · '+selected.size+' of 3 selected',
+      count+' 个匹配版本 · 另有 '+review+' 个待核实 · 已选 '+selected.size+' / 3 个对比');
   }
 }
 function overview(columns) {
@@ -1524,7 +1608,7 @@ function overview(columns) {
     ] : [
       ['detailedCount','Detailed specs','详细版本',specs],
       ['summaryCount','Basic specs','基础版本',rows.length-specs],
-      ['reviewCount','To verify','待核实版本',matches.filter(i=>i.pending.length).length]
+      ['reviewCount','Missing one spec','仅缺一项待核实',oneMissing.length]
     ]),
     ['columnCount','Visible columns','可见列',columns.length]
   ];
@@ -1534,13 +1618,18 @@ function overview(columns) {
     return cell;
   }));
   $('#centerVisibleCount').textContent=fmt(modelGroups.length);
-  ui('mobileViewResults','View '+modelGroups.length+' models','查看 '+modelGroups.length+' 个车系');
+  if (modelGroups.length) ui('mobileViewResults','View '+modelGroups.length+' models','查看 '+modelGroups.length+' 个车系');
+  else if (!$('#evidence').hidden) ui('mobileViewResults','View missing specs','查看缺项');
+  else ui('mobileViewResults','Adjust filters','调整筛选条件');
   updateStatus();
 }
 function render() {
   $('#enumPopup').hidden=true;
   syncConditions();
-  matches=findRows(rows,state);
+  const {exact,review,gaps}=classifyRows(rows,state);
+  matches=exact;
+  oneMissing=review;
+  renderEvidence(gaps);
   modelGroups=groupModels(matches,state.cardOrder);
   const columns=visibleColumns();
   overview(columns);
@@ -1675,7 +1764,14 @@ function setup(catalogue) {
   };
   $('#cardSortSelect').onchange=e=>{state.cardOrder=e.target.value;limit=30;render();};
   $('#loadMoreCards').onclick=()=>{limit+=30;showCards();};
-  $('#mobileViewResults').onclick=()=>{$('#cardList').focus({preventScroll:true});$('#cardList').scrollIntoView({block:'start'});};
+  $('#mobileViewResults').onclick=()=>{
+    const target = modelGroups.length ? $('#cardList') : $('#evidence').hidden ? $('#centerConditionList') : $('#evidence');
+    const details = target === $('#evidence') && target.querySelector('details');
+    if (details) details.open=true;
+    target.tabIndex=-1;
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:'start'});
+  };
   $('#toggleSidePanel').onclick=()=>{collapsed=!collapsed;updateLayout();};
   $('#saveHistory').onclick=$('#saveLocal').onclick=saveCurrent;
   $('#copySyncId').onclick=copyCode;
