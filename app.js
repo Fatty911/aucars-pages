@@ -644,10 +644,22 @@ function urbanReview(row,market,today) {
   return review;
 }
 function reviewCatalogue(catalogue,today=urbanToday()) {
+  const checks=new Map((catalogue.urban_checks || []).map(c=>[norm(c.make+'|'+c.model),c]));
   for (const v of catalogue.variants) {
     delete v.urbanReview;
     const review=!catalogue.demo && urbanReview(v,catalogue.market,today);
-    if (review) v.urbanReview=review;
+    if (!review) continue;
+    const check=checks.get(norm(v.make+'|'+v.model));
+    if (check) {
+      review.checks=check;
+      if (check.conflict===true && (review.specs.city_noa || review.plan)) {
+        review.specs={noa_status:'Conflicting evidence',noa_sources:review.specs.noa_sources,
+          noa_evkx:review.specs.noa_evkx,noa_ai:review.specs.noa_ai};
+        delete review.plan;
+        delete review.requirements;
+      }
+    }
+    v.urbanReview=review;
   }
 }
 
