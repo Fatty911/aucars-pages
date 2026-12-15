@@ -21,11 +21,178 @@ const CarsCore = (() => {
     return Array.from(byScope.values()).some(values => values.size > 1);
   }
 
+  // Resolve one member of a group. classify(fact) returns [key, state] or
+  // null to skip. A null key denotes the whole group and can only veto.
+  // Keep optional qualification on mixed reports. No evidence returns null.
+  function resolveAvailability(facts, target, classify) {
+    let result = null;
+    for (const fact of facts) {
+      const evidence = classify(fact);
+      if (evidence == null) continue;
+      const [key, state] = evidence;
+      if (state === 'absent' && (key === null || key === target)) return 'absent';
+      if (key == null || key !== target) continue;
+      if (state === 'optional' || (state === 'standard' && result === null)) result = state;
+    }
+    return result;
+  }
+
+  // Adapters supply eligible candidates and their scoped keys. Keep collisions
+  // distinct from absent keys so a lookup can reject an ambiguous fallback.
+  function uniqueIndex(candidates, keyOf) {
+    const index = new Map();
+    for (const candidate of candidates) {
+      const key = keyOf(candidate);
+      if (key == null || key === '') continue;
+      index.set(key, index.has(key) ? null : candidate);
+    }
+    return index;
+  }
+
   function withinBounds(values, lower, upper) {
     const min = String(lower ?? '').trim();
     const max = String(upper ?? '').trim();
     return Boolean(values && values.length && values.every(value =>
       (!min || value >= Number(min)) && (!max || value <= Number(max))));
+  }
+
+  // Assess ordered [key, rule] pairs. valuesOf returns comparable reports
+  // as an array. Empty or missing reports go to allowMissing. Ordinary filters
+  // go straight to matches(row, key, rule, undefined) and never count as checked.
+  // Any failure returns null, even after earlier gaps have been recorded.
+  function assessConditions(row, rules, {
+    isCondition = () => true,
+    applicable = () => true,
+    valuesOf,
+    allowMissing = () => true,
+    matches,
+  }) {
+    const pending = [];
+    let checked = 0;
+    for (const [key, rule] of rules) {
+      let values;
+      if (isCondition(row, key, rule)) {
+        if (!applicable(row, key, rule)) continue;
+        values = valuesOf(row, key, rule);
+        if (!values?.length) {
+          if (!allowMissing(row, key, rule, values)) return null;
+          pending.push(key);
+          continue;
+        }
+        checked++;
+      }
+      if (!matches(row, key, rule, values)) return null;
+    }
+    return {pending, checked};
+  }
+
+  // assess(row) returns an assessConditions result or null. Keep input order
+  // so callers can sort exact matches independently of the review list.
+  function partitionMatches(rows, assess, {
+    isReview = (_, {pending, checked}) => pending.length === 1 && checked > 0,
+    project = (row, {pending}) => ({...row, pending}),
+  } = {}) {
+    const exact = [];
+    const review = [];
+    const gaps = [];
+    for (const row of rows) {
+      const result = assess(row);
+      if (result == null) continue;
+      if (!result.pending.length) exact.push(project(row, result));
+      else if (isReview(row, result)) review.push(project(row, result));
+      else gaps.push(result.pending);
+    }
+    return {exact, review, gaps};
+  }
+
+  // Filter one group's partition -> member -> count records. Only partitions
+  // with surviving members contribute to the result. An empty subset is null.
+  function subsetCounts(breakdown, {acceptPartition = () => true, acceptMember = () => true} = {}) {
+    const partitions = [];
+    const counts = Object.create(null);
+    let total = 0;
+    for (const [key, members] of Object.entries(breakdown)) {
+      if (!acceptPartition(key)) continue;
+      const before = total;
+      for (const [member, count] of Object.entries(members)) {
+        if (!acceptMember(member)) continue;
+        if (!Number.isSafeInteger(count) || count <= 0) throw new RangeError('invalid member count');
+        counts[member] = (counts[member] ?? 0) + count;
+        total += count;
+      }
+      if (total > before) partitions.push(key);
+    }
+    if (!Number.isSafeInteger(total)) throw new RangeError('unsafe total count');
+    return total ? {partitions, counts, total} : null;
+  }
+
+  // Preserve selected descriptors and their order. An empty search can keep
+  // the selected fields available for editing filters.
+  function populatedFields(fields, rows, hasValue, { keepWhenEmpty = false } = {}) {
+    if (!rows.length && keepWhenEmpty) return fields.slice();
+    return fields.filter(field => rows.some(row => hasValue(row, field)));
+  }
+
+  // Discover fields across reports without a predefined column list.
+  // Check each original value before collapsing aliases across reports.
+  function countReportedFields(reports, {
+    fieldsOf = report => report,
+    isPresent = value => value != null && value !== '',
+    keyOf = key => key,
+  } = {}) {
+    const keys = new Set();
+    for (const report of reports) {
+      const fields = fieldsOf(report);
+      if (fields == null) continue;
+      for (const key of Object.keys(fields)) {
+        if (isPresent(fields[key], key, report)) keys.add(keyOf(key, report));
+      }
+    }
+    return keys.size;
+  }
+
+  // Build a sortRows comparator. Adapters apply direction and priority only
+  // to present values. Two missing values tie so the next level can decide.
+  function compareByValue(valueOf, compare, isPresent = value => value != null) {
+    return (left, right, level) => {
+      const a = valueOf(left, level);
+      const b = valueOf(right, level);
+      const hasA = Boolean(isPresent(a, level));
+      const hasB = Boolean(isPresent(b, level));
+      if (!hasA || !hasB) return Number(hasB) - Number(hasA);
+      return compare(a, b, level);
+    };
+  }
+
+  // identityOf returns {key, name}. Keep members in input order. Among all
+  // values yielded by valuesOf(row), the first row with the best value under
+  // compare represents the group. Unranked groups use their first row and
+  // sort last. With no valuesOf, breakTies can order groups by name alone.
+  function groupRows(rows, identityOf, {
+    valuesOf, compare = (a, b) => a - b, isPresent = Number.isFinite, breakTies,
+  } = {}) {
+    const groups = new Map();
+    for (const row of rows) {
+      const {key, name} = identityOf(row);
+      let group = groups.get(key);
+      if (!group) {
+        group = {key, name, rows: [], representative: row, rank: null, order: groups.size};
+        groups.set(key, group);
+      }
+      group.rows.push(row);
+      if (!valuesOf) continue;
+      for (const value of valuesOf(row) ?? []) {
+        if (value == null || !isPresent(value)) continue;
+        if (group.rank === null || compare(value, group.rank) < 0) {
+          group.rank = value;
+          group.representative = row;
+        }
+      }
+    }
+    const list = Array.from(groups.values());
+    if (!valuesOf && !breakTies) return list;
+    const compareRank = compareByValue(group => group.rank, compare);
+    return list.sort((a, b) => compareRank(a, b) || breakTies?.(a, b) || 0);
   }
 
   function sortRows(rows, levels, sourceCount, compare, sourceField) {
@@ -107,7 +274,16 @@ const CarsCore = (() => {
     return members.some(matches) || previousReports.some(matches);
   }
 
-  return { groupEvidence, hasConflict, withinBounds, sortRows, splitEnumList, enumMembers, enumSetKey, matchesEnum };
+  // For conditions where one unselected report vetoes the entire choice.
+  function matchesAllChoices(choices, values) {
+    return values.length > 0 && values.every(value => choices.includes(value));
+  }
+
+  return {
+    groupEvidence, hasConflict, resolveAvailability, uniqueIndex, withinBounds, assessConditions, partitionMatches,
+    subsetCounts, populatedFields, countReportedFields, compareByValue, groupRows, sortRows,
+    splitEnumList, enumMembers, enumSetKey, matchesEnum, matchesAllChoices,
+  };
 })();
 // END cars-data-core
 
@@ -119,7 +295,7 @@ const uniq = values => [...new Set(values)];
 const valid = value => value !== undefined && value !== null && value !== '';
 const selected = new Set();
 let lang = 'both';
-let data, rows, fields, state, view = 'specs', mode = 'center', limit = 30;
+let data, comparisons, rows, fields, state, view = 'specs', mode = 'center', limit = 30;
 let page=1, pageSize=100, allRows=false, collapsed=false, activeCategory='', mobile;
 let matches=[], modelGroups=[], oneMissing=[];
 const expanded=new Set();
@@ -176,6 +352,7 @@ const brands = {
   XPENG:'小鹏', ZEEKR:'极氪'
 };
 const meanings = {
+  'CarExpert':'CarExpert 澳洲车型库','carsales':'carsales 澳洲车型库','CarsGuide':'CarsGuide 澳洲车型库',
   'CarFitt Australia':'CarFitt 澳洲车型库','Australian BEV Directory':'澳洲纯电车型库',
   'Supported':'支持', 'Not supported':'不支持', 'Ute':'皮卡','Wagon':'旅行车','Coupe':'轿跑',
   'Cab chassis':'底盘车','Convertible':'敞篷车','People mover':'多座 MPV',
@@ -213,7 +390,7 @@ function words(key, value) {
   return [en, Object.hasOwn(meanings, en) ? meanings[en] : undefined];
 }
 function title(row) {
-  if (row.id.startsWith('aaa:')) return row.trim;
+  if (row.id?.startsWith('aaa:')) return row.trim;
   const prefix = row.make+' '+row.model;
   if (norm(row.trim).startsWith(norm(prefix)+' ')) return row.trim;
   return norm(row.trim).startsWith(norm(row.model)+' ') ? row.make+' '+row.trim : prefix+' '+row.trim;
@@ -466,31 +643,45 @@ function applicable(item, key) {
   if (key === 'bev_heat_pump') return power.includes('BEV');
   return true;
 }
-function assess(item, rules) {
-  const pending = [];
-  let checked = 0;
-  for (const [key,rule] of rules) {
-    // A price before luxury car tax can rule out an over-budget version.
-    // It can never prove that the GST/LCT-inclusive MSRP meets the budget.
-    if (key==='msrp' && rule.op==='range' && valid(rule.max)
-        && item.values.ex_lct_aud?.some(n=>n>Number(rule.max))) return null;
-    if (rule.core && coreByKey.has(key)) {
-      if (!applicable(item,key)) continue;
-      const values = item.values[key];
-      if (!values.length) {
-        // A combustion-only powertrain cannot satisfy an EV range requirement.
-        if (key==='range_km' && Number(rule.min)>0 && item.values.powertrain.length &&
-            item.values.powertrain.every(v=>['Diesel','Petrol','HEV','MHEV'].includes(v))) return null;
-        pending.push(key);
-        continue;
-      }
-      // Mixed reports must not hide explicit negative evidence.
-      if (rule.op === 'any' && !values.every(v => rule.values.includes(v))) return null;
-      checked++;
-    }
-    if (!filterField(item,key,rule)) return null;
+const featureStates = new Map([
+  ['Standard','standard'], ['Optional','optional'], ['Not fitted','absent']
+]);
+function matchesCoreSelection(condition, values, choices) {
+  if (condition.kind === 'feature' && choices.length === 1 && choices[0] === 'Standard') {
+    // An unfamiliar report cannot confirm standard equipment, even alongside a positive one.
+    if (!values.every(value => featureStates.has(value))) return false;
+    return CarsCore.resolveAvailability(values, condition.key,
+      value => [condition.key, featureStates.get(value)]) === 'standard';
   }
-  return {pending,checked};
+  return CarsCore.matchesAllChoices(choices, values);
+}
+// A pre-LCT price can rule out a version even when the inclusive MSRP is missing.
+function exceedsBudget(item, key, rule) {
+  return key === 'msrp' && rule.op === 'range' && valid(rule.max)
+    && item.values.ex_lct_aud?.some(n => n > Number(rule.max));
+}
+const conditionChecks = {
+  isCondition: (_, key, rule) => rule.core && coreByKey.has(key),
+  applicable,
+  valuesOf: (item, key) => item.values[key],
+  allowMissing(item, key, rule) {
+    if (exceedsBudget(item, key, rule)) return false;
+    // A combustion-only powertrain cannot satisfy a positive EV range requirement.
+    if (key === 'range_km' && Number(rule.min) > 0) {
+      const power = item.values.powertrain;
+      return !power.length || !power.every(v => ['Diesel','Petrol','HEV','MHEV'].includes(v));
+    }
+    return true;
+  },
+  matches(item, key, rule, values) {
+    if (values && rule.op === 'any') {
+      return matchesCoreSelection(coreByKey.get(key), values, rule.values);
+    }
+    return !exceedsBudget(item, key, rule) && filterField(item, key, rule);
+  }
+};
+function assess(item, rules) {
+  return CarsCore.assessConditions(item, rules, conditionChecks);
 }
 const options = {
   any:['Any selected','任选其一'], range:['Range','范围'], contains:['Contains','包含'],
@@ -522,8 +713,11 @@ function entries(row, key, catalogue) {
   }).filter(valid));
 }
 function fieldCount(row) {
-  const keys=row.observations.flatMap(o => Object.keys(o.specs).filter(k => valid(o.specs[k])));
-  return uniq(keys.map(k=>k.startsWith('da_')?'regional_price':k)).length;
+  return CarsCore.countReportedFields(row.observations, {
+    fieldsOf: observation => observation.specs,
+    isPresent: valid,
+    keyOf: key => key.startsWith('da_') ? 'regional_price' : key
+  });
 }
 function indexRow(row, catalogue) {
   const values = {}, search = [];
@@ -553,38 +747,17 @@ function filterField(item, key, rule) {
 function subsetFleet(item, filters) {
   if (!item.row.fuels || !(filters.built || filters.fuels)) return item;
   const accept = (key, value) => !filters[key] || filterField({values:{[key]:[value]}}, key, filters[key]);
-  const fuels = {}, years = [];
-  for (const [year, counts] of Object.entries(item.row.years || {'':item.row.fuels})) {
-    if (!accept('built',year)) continue;
-    for (const [fuel,n] of Object.entries(counts)) {
-      if (!accept('fuels',fuel)) continue;
-      fuels[fuel] = (fuels[fuel] || 0) + n;
-      years.push(year);
-    }
-  }
-  const total = Object.values(fuels).reduce((a,b) => a+b,0);
-  if (!total) return null;
-  return {...item, row:{...item.row,fuels,total},values:{...item.values,fuels:Object.keys(fuels),built:uniq(years),total:[total]}};
+  const subset = CarsCore.subsetCounts(item.row.years || {'':item.row.fuels}, {
+    acceptPartition: year => accept('built',year),
+    acceptMember: fuel => accept('fuels',fuel)
+  });
+  if (!subset) return null;
+  const {counts:fuels, partitions:built, total} = subset;
+  return {...item, row:{...item.row,fuels,total},values:{...item.values,fuels:Object.keys(fuels),built,total:[total]}};
 }
-function classifyRows(source, config) {
-  const terms = norm(config.q).split(/\s+/);
-  const rules = Object.entries(config.filters);
-  const filtered = [];
-  const review = [];
-  const gaps = [];
-  for (const original of source) {
-    const item = subsetFleet(original,config.filters);
-    if (!item || !terms.every(term => item.search.includes(term))) continue;
-    const result = assess(item,rules);
-    if (!result) continue;
-    const {pending,checked} = result;
-    if (!pending.length) filtered.push({...item,pending});
-    else if (pending.length === 1 && checked > 0) review.push({...item,pending});
-    else gaps.push(pending);
-  }
-  const exact = CarsCore.sortRows(filtered,config.order,item => item.values.sources[0] || 0,(a,b,level) => {
-    const x = a.values[level.field][0], y = b.values[level.field][0];
-    if (!valid(x) || !valid(y)) return Number(!valid(x))-Number(!valid(y));
+const compareRows = CarsCore.compareByValue(
+  (item,level) => item.values[level.field][0],
+  (x,y,level) => {
     const custom = level.priority;
     if (custom?.length) {
       const rank = v => {
@@ -596,7 +769,22 @@ function classifyRows(source, config) {
     }
     const delta = typeof x === 'number' ? x-y : x.localeCompare(y,'en-AU',{numeric:true});
     return level.dir === 'asc' ? delta : -delta;
-  },'sources');
+  },
+  valid
+);
+function* searchCandidates(source, config) {
+  const terms = norm(config.q).split(/\s+/);
+  for (const original of source) {
+    const item = subsetFleet(original,config.filters);
+    if (item && terms.every(term => item.search.includes(term))) yield item;
+  }
+}
+function classifyRows(source, config) {
+  const rules = Object.entries(config.filters);
+  const {exact: filtered, review, gaps} = CarsCore.partitionMatches(
+    searchCandidates(source, config), item => assess(item, rules)
+  );
+  const exact = CarsCore.sortRows(filtered,config.order,item => item.values.sources[0] || 0,compareRows,'sources');
   return {exact,review,gaps};
 }
 function findRows(source, config) {
@@ -660,7 +848,7 @@ function defaults(fleet) {
 }
 function initView(fleet) {
   const indexed = (fleet ? data.fleet : data.variants).map(row => indexRow(row,data));
-  const visible = [...paths.keys()].map(k => byKey[k]).filter(f => f && indexed.some(item => item.values[f.key].length));
+  const visible = columnKeys(indexed,{columns:[...paths.keys()]}).map(k => byKey[k]).filter(Boolean);
   const choices = {};
   for (const f of visible) {
     const all = indexed.flatMap(item => item.values[f.key]);
@@ -889,22 +1077,20 @@ function menu(items, value, title, change) {
   return el;
 }
 function groupModels(matches, order) {
-  const grouped = new Map();
-  for (const item of matches) {
-    const key = JSON.stringify([item.row.make,item.row.model]);
-    if (!grouped.has(key)) grouped.set(key,{key,items:[],name:item.row.make+' '+item.row.model});
-    grouped.get(key).items.push(item);
-  }
-  const list = [...grouped.values()];
-  if (!order || order==='default') return list;
-  const [key,dir] = order.split(':');
+  const [field,dir] = (order || 'default').split(':');
   const sign = dir==='asc' ? 1 : -1;
-  if (key==='model') return list.sort((a,b)=>sign*a.name.localeCompare(b.name,'en-AU',{numeric:true}));
-  for (const group of list) {
-    const nums = group.items.flatMap(item=>item.values[key] || []);
-    group.rank = nums.length ? (sign===1 ? Math.min(...nums) : Math.max(...nums)) : null;
+  const options = {};
+  if (field==='model') {
+    options.breakTies = (a,b) => sign*a.name.localeCompare(b.name,'en-AU',{numeric:true});
+  } else if (field!=='default') {
+    options.valuesOf = item => item.values[field];
+    options.compare = (a,b) => sign*(a-b);
   }
-  return list.sort((a,b)=>a.rank===null || b.rank===null ? Number(a.rank===null)-Number(b.rank===null) : sign*(a.rank-b.rank));
+  const groups = CarsCore.groupRows(matches, ({row:{make,model}}) => ({
+    key: JSON.stringify([make,model]), name: make+' '+model
+  }), options);
+  return groups.map(({key,rows:items,name,rank}) =>
+    options.valuesOf ? {key,items,name,rank} : {key,items,name});
 }
 function priceSpan(values) {
   const min = Math.min(...values), max = Math.max(...values);
@@ -946,12 +1132,26 @@ function sourceDetails(row) {
   }
   return details;
 }
+function indexComparisons(variants) {
+  // Resolve against the full catalogue, even when filters hide a duplicate.
+  const positions = CarsCore.uniqueIndex(variants.keys(), i => variants[i].id);
+  return {
+    canPick: id => Number.isInteger(positions.get(id)),
+    rows: ids => Array.from(ids, id => positions.get(id)).filter(Number.isInteger)
+      .sort((a,b) => a-b).map(i => variants[i])
+  };
+}
 function pickControl(row) {
   const pick = part('label','compare-pick');
   const box = element('input');
   box.type = 'checkbox';
-  box.dataset.pick = row.id;
   box.setAttribute('aria-label',plain('Compare','对比')+' '+title(row));
+  pick.append(box,bi('span','Compare','对比'));
+  if (!comparisons.canPick(row.id)) {
+    box.disabled = true;
+    return pick;
+  }
+  box.dataset.pick = row.id;
   box.checked = selected.has(row.id);
   box.disabled = selected.size>=3 && !box.checked;
   box.onchange = () => {
@@ -963,7 +1163,6 @@ function pickControl(row) {
     comparison();
     updateStatus();
   };
-  pick.append(box,bi('span','Compare','对比'));
   return pick;
 }
 function variantLink(item) {
@@ -1024,9 +1223,12 @@ function showCards() {
   if (!modelGroups.length) stack.append(part('div','empty-state','No matches. Remove a filter to see more vehicles.','没有匹配的数据，请移除部分条件。'));
   $('#loadMoreCards').hidden = modelGroups.length<=limit;
 }
+function hasReportedPrice(row) {
+  return row.observations?.some(o => valid(o.specs.price_aud));
+}
 function columnKeys(items,config) {
-  return config.columns.filter(k=>items.some(i=>k==='price_aud'
-    ? i.row.observations?.some(o=>valid(o.specs.price_aud)) : i.values[k]?.length));
+  return CarsCore.populatedFields(config.columns,items,(item,key) =>
+    key === 'price_aud' ? hasReportedPrice(item.row) : item.values[key]?.length);
 }
 function visibleColumns() {
   return columnKeys(matches.length ? matches : rows,state).map(k=>byKey[k]).filter(Boolean);
@@ -1423,11 +1625,8 @@ function report(specs, key) {
 }
 function evidence(catalogue, obs) {
   const source = catalogue.sources[obs.source];
-  if (obs.source === 'carfitt' && /^[a-z0-9-]+$/.test(obs.slug || '')) {
-    return {name:source.name, url:'https://carfitt.com/au/cars/'+obs.slug+'/'};
-  }
-  if (obs.source === 'kia' && /^[a-z0-9-]+$/.test(obs.series || '')) {
-    return {name:source.name, url:'https://www.kia.com/au/cars/' + obs.series + '/features.html'};
+  if (typeof obs.url === 'string' && obs.url.startsWith('https://')) {
+    return {name:source.name, url:obs.url};
   }
   return source;
 }
@@ -1515,7 +1714,7 @@ function openSheet(variant) {
       parts.forEach((pair,i)=>{
         const entry=bi('div',...pair);
         const obs=facts[i];
-        if (obs && (variant.observations.length>1 || ['carfitt','bevdir'].includes(obs.source))) {
+        if (obs && (variant.observations.length>1 || ['carexpert','carsales','carfitt'].includes(obs.source))) {
           const ref=evidence(data,obs);
           const attribution=part('div','source-by-field');
           attribution.append(linkFor(ref.name,ref.url));
@@ -1533,14 +1732,16 @@ function openSheet(variant) {
   $('#sheet').scrollTop = 0;
 }
 function comparison() {
-  const variants = data.variants.filter(v => selected.has(v.id));
+  const variants = comparisons.rows(selected);
   $('#comparison').hidden = $('#clear').hidden = view === 'fleet' || !variants.length;
   if ($('#comparison').hidden) return;
   const head = element('thead'), header = element('tr'), body = element('tbody');
   header.append(bi('th','Specification','参数'),...variants.map(v => bi('th',...names(v))));
   head.append(header);
-  for (const f of detailGroups().flatMap(([,items]) => items)) {
-    if (!variants.some(row => f === price ? row.observations.some(o => valid(o.specs.price_aud)) : entries(row,f.key,data).length)) continue;
+  const details = detailGroups().flatMap(([,items]) => items);
+  const visible = CarsCore.populatedFields(details,variants,(row,f) =>
+    f === price ? hasReportedPrice(row) : entries(row,f.key,data).length);
+  for (const f of visible) {
     const tr = element('tr');
     tr.append(bi('th',f.en,f.zh));
     for (const v of variants) {
@@ -1577,27 +1778,19 @@ function tableValue(item,key) {
 function sources() {
   const box = $('#sources');
   box.replaceChildren(bi('h2','Data sources','数据来源'));
-  const {aaa,bitre,kia,carfitt,bevdir} = data.sources;
-  if (carfitt) box.append(linkFor(carfitt.name,carfitt.url),bi('p',carfitt.observed+
-    ' · Australian trim specifications and regional prices. Open a variant for its CarFitt page and price date. State prices are separate from MSRP. Inferred prices, estimated figures and unreported equipment are omitted. Reported mass is not treated as kerb weight.',
-    carfitt.observed+' · 澳洲各版本参数及分地区报价。点击车型查看 CarFitt 车系页和报价日期。各州落地价独立列示，排除倒推指导价、估算参数及未确认的配置。来源未明确口径的质量不用于整备质量筛选。'));
-  if (bevdir) box.append(linkFor(bevdir.name,bevdir.url),bi('p',
-    'Australian BEV Directory · Manufacturer-attributed specifications only. Open a variant to see the original reference for each figure. Compare range on the same test cycle.',
-    '澳洲纯电车型库，仅采用标明车厂来源且置信度高的参数。详情逐项附原始链接。续航需按相同工况比较。'));
-  if (kia) box.append(linkFor(kia.name,kia.url),bi('p',
-    'Australian MY2026 and MY2027 grade specifications. Equipment varies by trim. Select a variant to view its specifications and source. Missing values have no verified entry.',
-    '澳洲 2026 和 2027 年款分版本参数。点击车型名称查看已核实的参数和来源。缺失值表示暂无记录。'));
-  if (!aaa || !bitre) {
+  const {carexpert,carsales,carfitt} = data.sources;
+  if (carexpert) box.append(linkFor(carexpert.name,carexpert.url),bi('p',(carexpert.observed ? carexpert.observed+' · ' : '')+
+    'Australian model specifications, dimensions, weights, charging capabilities and standard equipment.',
+    (carexpert.observed ? carexpert.observed+' · ' : '')+'澳洲车型详细参数、尺寸质量、充电性能与标准配置。'));
+  if (carsales) box.append(linkFor(carsales.name,carsales.url),bi('p',(carsales.observed ? carsales.observed+' · ' : '')+
+    'Australian variant showroom specifications, MSRP when new, ANCAP ratings and equipment features.',
+    (carsales.observed ? carsales.observed+' · ' : '')+'澳洲车系车型库、上市指导价、ANCAP 安全评级与功能配置。'));
+  if (carfitt) box.append(linkFor(carfitt.name,carfitt.url),bi('p',(carfitt.observed ? carfitt.observed+' · ' : '')+
+    'Australian vehicle specifications, eight-state drive-away prices, price dates and 5-year servicing estimates.',
+    (carfitt.observed ? carfitt.observed+' · ' : '')+'澳洲在售车型参数、八州及领地上路价、价格更新日期与五年保养估算。'));
+  if (!carexpert && !carsales && !carfitt) {
     box.append(...Object.values(data.sources).map(s => linkFor(s.name,s.url)));
-    return;
   }
-  box.append(linkFor(aaa.name,aaa.url), bi('p',aaa.observed +
-    '. MSRP includes GST and applicable luxury car tax, excluding on-road costs. Drive-away estimates are separate. Charging times depend on the reported conditions. Drive, seats and battery capacity are shown only when stated in the variant name.',
-    '2026 年 7 月 30 日至 8 月 4 日。指导价含消费税及适用的豪车税，不含上路费用。预估落地价单列。充电时长需结合所列条件比较。驱动形式、座位数和电池容量仅提取自版本名称中的明确标注。'),
-    linkFor(bitre.name,bitre.url),bi('p',bitre.observed +
-    '. Passenger cars built since 2022, excluding unknown makes, models and years. Counts span all trims of a model and fuel type. A dash means no reported value.',
-    '截至 2026 年 1 月 31 日，统计 2022 年起制造的乘用车，剔除品牌、车系或制造年份不明的记录。登记量按车系和动力类型汇总，涵盖全部版本。横线表示数据缺失。'),
-    linkFor('CC BY 3.0 AU',bitre.license));
 }
 function cardOptions() {
   return [['default','Follow table order','跟随结果排序'],['msrp:asc','MSRP · low to high','官方指导价 从低到高'],
@@ -1763,9 +1956,9 @@ function renderMeta() {
     meta.append(line);
   };
   add('Batch','数据批次',time);
-  if (view==='fleet') add('Register','登记时点',data.sources.bitre.observed);
-  else if (data.sources.carfitt) add('CarFitt','车型库',data.sources.carfitt.observed);
-  else if (data.period) add('AU data','数据期次',data.period+' · '+(data.sources.kia?.observed || ''));
+  const dates = Object.values(data.sources || {}).map(s => s.observed).filter(Boolean).sort();
+  if (view==='fleet' && data.sources.bitre) add('Register','登记时点',data.sources.bitre.observed);
+  else if (dates.length) add('Updated','采集日期',dates.at(-1));
   if (data.demo) add('Demo','演示数据','•');
 }
 function redraw() {
@@ -1788,7 +1981,7 @@ function redraw() {
   $('#resetFilters').title=plain('Restore default filters','恢复默认筛选');
   $('#resetFilters').setAttribute('aria-label',$('#resetFilters').title);
   $('#saleScopeSection').hidden=fleet;
-  const directories=['carfitt','bevdir','kia','aaa'].filter(id=>data.sources[id]);
+  const directories=['carexpert','carsales','carfitt'].filter(id=>data.sources[id]);
   $('#catalogueLabel').hidden=!directories.length;
   $('#catalogueList').replaceChildren(...directories.map(id=>{
     const name=data.sources[id].name;
@@ -1846,6 +2039,7 @@ function switchView(next) {
 }
 function setup(catalogue) {
   data=catalogue;
+  comparisons=indexComparisons(data.variants);
   mobile=matchMedia('(max-width: 720px)');
   mobile.addEventListener('change',()=>{renderCenterFilters();syncConditions();});
   const saved=readLocal('language','both');
