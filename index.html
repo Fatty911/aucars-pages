@@ -6,8 +6,8 @@
   <title>AU Cars · Australian car specs and registrations · 澳洲汽车参数与登记</title>
   <meta name="description" content="Compare Australian car dimensions, engines, economy, comfort and driver assistance across petrol, diesel, hybrid and electric cars. 澳洲汽车参数与配置筛选。">
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=11">
-  <script defer src="app.js?v=11"></script>
+  <link rel="stylesheet" href="styles.css?v=12">
+  <script defer src="app.js?v=12"></script>
 </head>
 <body>
 <div class="app-shell">
@@ -45,9 +45,11 @@
       <button class="link-button" id="clear" data-ui="Clear comparison|清空对比" hidden></button>
       <a href="#sources" data-ui="Sources|数据来源"></a>
     </div>
+    <section id="urbanPanel" hidden aria-label="City NOA verification · 城市 NOA 专项核验"></section>
     <section id="evidence" hidden aria-label="Missing specifications · 缺失参数"></section>
     <section id="comparison" hidden aria-labelledby="comparison-title">
       <h2 id="comparison-title" data-ui="Selected variants|已选车型"></h2>
+      <a hidden id="urbanCompare" target="_blank" rel="noopener noreferrer" data-ui="Compare these models on AI.Cars|在 AI.Cars 对比这些车系"></a>
       <div class="scroll"><table id="compare-table" aria-labelledby="comparison-title"></table></div>
     </section>
     <section class="center-region" id="filterCenter">

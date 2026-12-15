@@ -301,6 +301,356 @@ let matches=[], modelGroups=[], oneMissing=[];
 const expanded=new Set();
 const views = {};
 
+// BEGIN AU urban assist references
+const urbanRegister = {
+  "market": "AU",
+  "reviewed": "2026-12-15",
+  "reviewBy": "2027-03-15",
+  "definition": "https://evkx.net/technology/point-to-point-level-2/",
+  "comparison": "https://www.ai.cars/compare",
+  "models": [
+    {
+      "make": "Tesla",
+      "model": "Model 3",
+      "power": "BEV",
+      "years": [
+        2026,
+        2027
+      ],
+      "trims": [
+        "Performance",
+        "Performance All-Wheel Drive",
+        "Rear-Wheel Drive",
+        "Premium Rear-Wheel Drive",
+        "Premium Long Range Rear-Wheel Drive",
+        "Tesla Model 3 Premium Long Range RWD (18\" wheels)"
+      ],
+      "system": "FSD (Supervised)",
+      "decision": "subscription",
+      "scope": "model-offer",
+      "monthlyAUD": 149,
+      "requirements": [
+        "HW4",
+        "OTA",
+        "active_subscription",
+        "driver_supervision"
+      ],
+      "oem": [
+        "https://www.tesla.com/en_au/support/fsd",
+        "https://www.tesla.com/ownersmanual/model3/en_au/GUID-2CB60804-9CEA-4F4B-8B04-09B991368DC5.html",
+        "https://www.tesla.com/en_au/model3/design"
+      ],
+      "ek": "tesla/model_3",
+      "ai": "tesla-model-3",
+      "technical": "urban-supervised",
+      "context": "supervised"
+    },
+    {
+      "make": "Tesla",
+      "model": "Model Y",
+      "power": "BEV",
+      "years": [
+        2026,
+        2027
+      ],
+      "trims": [
+        "L Premium",
+        "L Premium Long Range",
+        "Performance",
+        "Premium Long Range",
+        "Premium Rear-Wheel Drive",
+        "Tesla Model Y Premium Long Range AWD"
+      ],
+      "system": "FSD (Supervised)",
+      "decision": "subscription",
+      "scope": "model-offer",
+      "monthlyAUD": 149,
+      "requirements": [
+        "HW4",
+        "OTA",
+        "active_subscription",
+        "driver_supervision"
+      ],
+      "oem": [
+        "https://www.tesla.com/en_au/support/fsd",
+        "https://www.tesla.com/ownersmanual/modely/en_au/GUID-2CB60804-9CEA-4F4B-8B04-09B991368DC5.html",
+        "https://www.tesla.com/en_au/modely/design"
+      ],
+      "ek": "tesla/model_y",
+      "ai": "tesla-model-y",
+      "aiL": "tesla-model-y-l",
+      "technical": "urban-supervised",
+      "context": "supervised"
+    },
+    {
+      "make": "XPeng",
+      "model": "G6",
+      "power": "BEV",
+      "system": "NGP / VLA 2.0",
+      "decision": "announced",
+      "scope": "brand-roadmap",
+      "targetYear": 2027,
+      "oem": [
+        "https://www.xpeng.com/au/news/019fa21eb07f9f8481378a02820600a9",
+        "https://store.xpeng.com/au/configurator/NEW_G6R"
+      ],
+      "ek": "xpeng/g6",
+      "ai": "xpeng-g6",
+      "technical": "urban-china",
+      "context": "china-g6"
+    },
+    {
+      "make": "XPeng",
+      "model": "L03",
+      "power": "BEV",
+      "system": "NGP / VLA 2.0",
+      "decision": "announced",
+      "scope": "brand-roadmap",
+      "targetYear": 2027,
+      "oem": [
+        "https://www.xpeng.com/au/news/019fa21eb07f9f8481378a02820600a9",
+        "https://www.xpeng.com/au/model/L03"
+      ],
+      "ek": "xpeng/l03",
+      "technical": "urban-china",
+      "context": "rollout"
+    },
+    {
+      "make": "XPeng",
+      "model": "X9",
+      "power": "BEV",
+      "system": "NGP / VLA 2.0",
+      "decision": "announced",
+      "scope": "brand-roadmap",
+      "targetYear": 2027,
+      "oem": [
+        "https://www.xpeng.com/au/news/019fa21eb07f9f8481378a02820600a9",
+        "https://www.xpeng.com/au/model/X9"
+      ],
+      "ek": "xpeng/x9",
+      "technical": "urban-china",
+      "context": "rollout"
+    },
+    {
+      "make": "BYD",
+      "model": "Atto 2",
+      "power": "BEV",
+      "decision": "unverified",
+      "scope": "reference",
+      "oem": [
+        "https://bydautomotive.com.au/atto-2"
+      ],
+      "ek": "byd/atto_2",
+      "ai": "byd-atto-2",
+      "technical": "reference",
+      "context": "australia-diff"
+    },
+    {
+      "make": "BYD",
+      "model": "Atto 3",
+      "power": "BEV",
+      "decision": "unverified",
+      "scope": "reference",
+      "oem": [
+        "https://bydautomotive.com.au/atto-3-evo"
+      ],
+      "ek": "byd/atto_3",
+      "ai": "byd-atto-3",
+      "technical": "reference",
+      "context": "export-diff"
+    },
+    {
+      "make": "BYD",
+      "model": "Atto 3 EV",
+      "power": "BEV",
+      "decision": "unverified",
+      "scope": "reference",
+      "oem": [
+        "https://bydautomotive.com.au/atto-3-evo"
+      ],
+      "ek": "byd/atto_3",
+      "ai": "byd-atto-3",
+      "technical": "reference",
+      "context": "export-diff"
+    },
+    {
+      "make": "BYD",
+      "model": "Sealion 7",
+      "power": "BEV",
+      "decision": "unverified",
+      "scope": "reference",
+      "oem": [
+        "https://bydautomotive.com.au/sealion-7"
+      ],
+      "ek": "byd/sealion_7",
+      "ai": "byd-sealion-7",
+      "technical": "reference",
+      "context": "export-diff"
+    },
+    {
+      "make": "BYD",
+      "model": "Shark 6",
+      "power": "PHEV",
+      "decision": "unverified",
+      "scope": "reference",
+      "oem": [
+        "https://bydautomotive.com.au/shark-6"
+      ],
+      "ek": null,
+      "ai": "byd-shark-6",
+      "technical": "reference",
+      "context": "australia-diff"
+    },
+    {
+      "make": "Zeekr",
+      "model": "7X",
+      "power": "BEV",
+      "decision": "unverified",
+      "scope": "reference",
+      "oem": [],
+      "ek": "zeekr/7x",
+      "ai": "zeekr-7x",
+      "technical": "reference",
+      "context": "export-diff"
+    },
+    {
+      "make": "BMW",
+      "model": "iX3",
+      "power": "BEV",
+      "decision": "unverified",
+      "scope": "reference",
+      "oem": [
+        "https://www.bmw.com.au/en/models/x-series/ix3/bmw-ix3.html"
+      ],
+      "ek": "bmw/ix3",
+      "ai": "bmw-ix3",
+      "technical": "reference",
+      "context": "highway"
+    },
+    {
+      "make": "Volvo",
+      "model": "EX90",
+      "power": "BEV",
+      "decision": "unverified",
+      "scope": "reference",
+      "oem": [
+        "https://www.volvocars.com/au/cars/ex90-electric/"
+      ],
+      "ek": "volvo/ex90",
+      "ai": "volvo-ex90",
+      "technical": "reference",
+      "context": "sensors"
+    }
+  ]
+};
+// END AU urban assist references
+
+// Keep the regional review separate from portal observations, prices and source counts.
+const urbanFields = new Set(['city_noa','noa_status','noa_system','noa_monthly','noa_sources','noa_evkx','noa_ai']);
+const techScopes = {
+  'urban-supervised':'Supervised city navigation',
+  'urban-china':'City navigation in China',
+  reference:'Model reference only'
+};
+const marketScopes = {
+  supervised:'Supervised FSD', 'china-g6':'China-market XNGP', 'export-diff':'Regional differences',
+  'australia-diff':'AU driver aids, city scope unknown', highway:'Motorway assistance', sensors:'Hardware and software'
+};
+const urbanLabels = {
+  'AU subscription (HW4 + OTA)':'澳洲可订阅（需 HW4 和软件开通）',
+  'Announced for AU':'澳洲已公布计划',
+  'Reference only':'仅供参考，澳洲未核实',
+  'Needs review':'待重新核实',
+  'Conflicting evidence':'来源有分歧',
+  'HW3 rollout unconfirmed':'HW3 开放时间未确定',
+  'Hardware unverified':'硬件资格待核实',
+  'Supervised city navigation':'受监督的城市领航',
+  'City navigation in China':'中国市场城市领航',
+  'Model reference only':'仅有车系资料',
+  'Supervised FSD':'受监督的 FSD',
+  'China-market XNGP':'中国版 XNGP',
+  'Regional differences':'各市场配置不同',
+  'AU driver aids, city scope unknown':'澳版辅助驾驶，城市领航待核实',
+  'Motorway assistance':'高速辅助',
+  'Hardware and software':'软硬件信息',
+  'AU manufacturer':'澳洲车企官网'
+};
+const urbanCases = {
+  supervised:['AI.Cars distinguishes supervised FSD from driverless service. Australian pricing and eligibility follow Tesla Australia.',
+    'AI.Cars 区分受监督 FSD 和无人驾驶服务。费用和资格依据特斯拉澳洲官网。'],
+  'china-g6':['AI.Cars describes urban XNGP in China. This does not establish Australian G6 eligibility.',
+    'AI.Cars 描述的是中国版 G6 的城市 XNGP，无法据此确认澳洲版可用。'],
+  rollout:['XPENG announced a 2027 Australian rollout. Model, hardware and software eligibility remain unconfirmed.',
+    '小鹏公布了 2027 年澳洲引入计划，具体车型、硬件和软件范围仍待确认。'],
+  'australia-diff':['AI.Cars describes the Australian driver aids without confirming navigation through city intersections.',
+    'AI.Cars 列出的澳洲驾驶辅助功能没有证实能够按导航通过城市路口。'],
+  'export-diff':['AI.Cars reports market-specific driver assistance. Overseas features do not establish Australian availability.',
+    'AI.Cars 提到不同市场的辅助驾驶存在差异，海外功能不能直接认定为澳洲配置。'],
+  highway:['AI.Cars discusses motorway assistance. Hands-free motorway driving does not establish urban route guidance.',
+    'AI.Cars 介绍的是高速辅助，不能据此认定可在城市按导航路线行驶。'],
+  sensors:['AI.Cars highlights hardware and software changes. Sensors alone do not confirm city navigation.',
+    'AI.Cars 记录了软硬件变化，不能仅凭传感器配置判定城市领航可用。']
+};
+const urbanToday = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'Australia/Sydney'}).format(new Date());
+const urbanIndex = new Map(urbanRegister.models.map(r=>[norm(r.make+'|'+r.model),r]));
+function urbanReview(row,market,today) {
+  if (market!=='AU' || row.fuels || !row.observations?.length) return null;
+  const ref=urbanIndex.get(norm(row.make+'|'+row.model));
+  if (!ref) return null;
+  const power=uniq(row.observations.map(o=>o.specs.powertrain).filter(valid));
+  if (power.length!==1 || power[0]!==ref.power) return null;
+  const links=[];
+  for (const [i,url] of ref.oem.entries()) links.push({
+    source:'AU manufacturer',url,
+    label:ref.decision==='subscription' ? [['Eligibility','开通条件'],['Owner’s manual','车主手册'],['Order options','选配页']][i]
+      : ref.decision==='announced' && !i ? ['AU announcement','澳洲公告'] : ['AU model page','澳洲车型页']
+  });
+  if (ref.ek) links.push({source:'EVKX',label:['Model family','车系资料'],url:'https://evkx.net/models/'+ref.ek+'/'});
+  if (ref.technical!=='reference') links.push({source:'EVKX',label:['Urban assistance','城市领航定义'],url:urbanRegister.definition});
+  const reviewSlug=ref.aiL && /^L Premium\b/i.test(row.trim) ? ref.aiL : ref.ai;
+  if (reviewSlug) links.push(
+    {source:'AI.Cars',label:['Market review','市场差异'],url:'https://www.ai.cars/reviews/'+reviewSlug},
+    {source:'AI.Cars',label:['Compare','站内对比'],url:urbanRegister.comparison+'?v='+encodeURIComponent(reviewSlug)}
+  );
+  const specs={noa_status:'Reference only',noa_sources:uniq(links.map(l=>l.source))};
+  if (ref.ek) specs.noa_evkx=techScopes[ref.technical];
+  if (reviewSlug) specs.noa_ai=marketScopes[ref.context];
+  const review={market,scope:ref.scope,reviewed:urbanRegister.reviewed,reviewBy:urbanRegister.reviewBy,
+    technical:ref.technical,context:ref.context,reviewSlug,links,specs};
+  if (today<urbanRegister.reviewed || today>urbanRegister.reviewBy) {
+    specs.noa_status='Needs review';
+    return review;
+  }
+  if (ref.decision==='announced') {
+    specs.noa_status='Announced for AU';
+    review.plan={system:ref.system,year:ref.targetYear,scope:ref.scope};
+  }
+  if (ref.decision!=='subscription' || !ref.years.includes(row.model_year) ||
+      !ref.trims.includes(row.trim)) return review;
+  const conflicting=row.observations.some(o=>valid(o.specs.city_noa) && o.specs.city_noa!=='AU subscription (HW4 + OTA)');
+  const hw=row.observations.flatMap(o=>[o.specs.fsd_hardware,o.specs.autopilot_hardware]).filter(valid);
+  if (hw.some(v=>['hw3','ai3','3','3.0'].includes(norm(v)))) {
+    specs.noa_status='HW3 rollout unconfirmed';
+  } else if (hw.some(v=>!['hw4','ai4','4','4.0'].includes(norm(v)))) {
+    specs.noa_status='Hardware unverified';
+  } else if (conflicting) {
+    specs.noa_status='Conflicting evidence';
+  } else {
+    specs.city_noa=specs.noa_status='AU subscription (HW4 + OTA)';
+    specs.noa_system=ref.system;
+    specs.noa_monthly=ref.monthlyAUD;
+    review.requirements=ref.requirements;
+  }
+  return review;
+}
+function reviewCatalogue(catalogue,today=urbanToday()) {
+  for (const v of catalogue.variants) {
+    delete v.urbanReview;
+    const review=!catalogue.demo && urbanReview(v,catalogue.market,today);
+    if (review) v.urbanReview=review;
+  }
+}
+
 function element(tag, text) {
   const el = document.createElement(tag);
   if (text !== undefined) el.textContent = text;
@@ -378,6 +728,8 @@ const priceTypes = {
 };
 function words(key, value) {
   const en = String(value);
+  if (urbanFields.has(key) && Object.hasOwn(urbanLabels,en)) return [en,urbanLabels[en]];
+  if (key==='noa_monthly') return [aud.format(value)+'/month',aud.format(value)+'/月'];
   if (key === 'make') return [en, brands[en.toUpperCase()]];
   if (key === 'price_basis' && Object.hasOwn(priceTypes, en)) return priceTypes[en];
   if (key === 'charge') return [en, en.replace(/hrs?\s*/g,'小时').replace(/\s*mins?/g,'分钟')
@@ -468,7 +820,13 @@ const definitions = [
   ['drag_cd',6,'Drag coefficient (Cd)','风阻系数',1],
   ['turn_radius_m',7,'Turning radius (m)','转弯半径（米）',1],
   ['rear_steer',7,'Rear-wheel steering','后轮转向'],
-  ['city_noa',8,'Urban navigation assist','NOA 城市领航'],
+  ['city_noa',8,'City NOA incl. subscriptions','城市 NOA（含订阅）'],
+  ['noa_status',8,'City NOA · AU status','城市领航 · 澳洲状态'],
+  ['noa_system',8,'City NOA system','城市领航系统'],
+  ['noa_monthly',8,'City NOA per month (AUD)','城市领航月费（澳元）',1],
+  ['noa_sources',8,'City NOA references','城市领航核验渠道'],
+  ['noa_evkx',8,'EVKX · technical scope','EVKX · 技术范围'],
+  ['noa_ai',8,'AI.Cars · review scope','AI.Cars · 评测范围'],
   ['app_control',9,'Remote app control','手机远程控制'],
   ['phone_key',9,'Bluetooth or UWB key','手机蓝牙或 UWB 钥匙'],
   ['mirror_memory',9,'Mirror memory','外后视镜记忆'],
@@ -631,6 +989,7 @@ const coreRules = [
 const coreByKey = new Map(coreRules.map(c => [c.key,c]));
 
 function coreRule(c) {
+  if (c.key==='city_noa') return {op:'any',values:['Standard','Optional','AU subscription (HW4 + OTA)'],core:true};
   if (c.kind === 'range') return {op:'range',min:c.values[0],max:c.values[1],core:true};
   return {op:'any',values:c.kind === 'choice' ? [...c.values] : ['Standard'],core:true};
 }
@@ -701,6 +1060,12 @@ function entries(row, key, catalogue) {
   if (key === 'registrations') return [row.registrations?.count].filter(valid);
   if (key === 'trim' || key === 'model_year') return [row[key]].filter(valid);
   if (key === 'sources') return [uniq(row.observations.map(o => o.source)).length];
+  if (urbanFields.has(key) && row.urbanReview) {
+    const review=row.urbanReview.specs;
+    if (key==='city_noa' && ['Conflicting evidence','HW3 rollout unconfirmed','Hardware unverified'].includes(review.noa_status)) return [];
+    if (valid(review[key])) return Array.isArray(review[key]) ? review[key] : [review[key]];
+    if (key!=='city_noa') return [];
+  }
   return uniq(row.observations.flatMap(({source, specs:s}) => {
     if (key === 'source') return catalogue.sources[source].name;
     if (key === 'msrp') return s.price_basis === 'msrp_excl_on_roads' ? s.price_aud : [];
@@ -809,7 +1174,7 @@ const hierarchy = [
     ['Efficiency','能耗与排放','fuel_l_100km urban_l extra_l tank_l co2 energy_kwh_100km'],
     ['Charging','充电','minutes window from_pct ac_kw dc_kw v2l to_pct charger_kw charger_v added_km charge']]],
   ['Driver assistance','辅助/操控',[
-    ['Intelligent driving','智能驾驶','city_noa adaptive_cruise lane_keep lane_follow blind_assist blind_detect speed_assist fatigue_alert cabin_camera'],
+    ['Intelligent driving','智能驾驶','city_noa noa_status noa_system noa_monthly noa_sources noa_evkx noa_ai adaptive_cruise lane_keep lane_follow blind_assist blind_detect speed_assist fatigue_alert cabin_camera'],
     ['Safety & braking','安全与制动辅助','sentry pressure_display tpms pedestrian_aeb aeb abs esc multi_brake rear_cross reverse_brake exit_warning child_lock isofix front_airbags side_airbags curtain centre_airbag knee_airbag'],
     ['Parking','泊车辅助','parking_sensors side_sensors around_camera blind_camera rear_camera remote_park'],
     ['Crash testing','碰撞测试','rating stars rating_year van_score safety']]],
@@ -837,7 +1202,7 @@ for (const [en,zh,parts] of hierarchy) {
   }
 }
 const price = {key:'price_aud',en:'Price (AUD)',zh:'价格（澳元）'};
-const basicColumns = ['trim','powertrain','drivetrain','length_mm','height_mm','kerb_kg','msrp','da_nsw','drive','price_basis',
+const basicColumns = ['trim','powertrain','drivetrain','city_noa','noa_status','noa_monthly','length_mm','height_mm','kerb_kg','msrp','da_nsw','drive','price_basis',
   'model_year','seats','body','transmission','displacement_cc','engine_l','engine_kw','power_hp','torque_nm','system_kw','fuel_l_100km',
   'range_km','battery_kwh','usable_kwh','dc_kw','accel_s','energy_kwh_100km','minutes','window','charger_kw','safety','wheelbase_mm','boot_l',
   'around_camera','adaptive_cruise','heated_front','cooled_front','driver_memory','rain_sensor','auto_lights','source','registrations'];
@@ -1130,6 +1495,7 @@ function sourceDetails(row) {
     details.append(linkFor(s.name,s.url));
     if (obs.date) details.append(element('small',' · '+obs.date));
   }
+  if (row.urbanReview) details.append(urbanLinks(row.urbanReview));
   return details;
 }
 function indexComparisons(variants) {
@@ -1170,6 +1536,7 @@ function variantLink(item) {
   const n = fieldCount(item.row);
   open.append(part('span','spec-link',n+' specs ›',n+' 项参数'));
   if (priceWarning(item.row)) open.append(part('span','fact-warning','Check prices','价格有差异'));
+  if (item.row.urbanReview?.specs.city_noa) open.append(part('span','urban-label','City NOA · subscription, HW4 required','城市 NOA · 需订阅及 HW4'));
   if (item.pending.length) open.append(part('span','pending-flag',item.pending.length+' to verify',item.pending.length+' 项待核实'));
   return open;
 }
@@ -1644,6 +2011,12 @@ function priceWarning(row) {
 }
 function specCell(catalogue, variant, field) {
   const cell = element('td'), list = element('ul');
+  if (urbanFields.has(field) && variant.urbanReview) {
+    for (const v of entries(variant,field,catalogue)) cell.append(bi('div',...words(field,v)));
+    if (!cell.childElementCount) cell.textContent='—';
+    else if (field==='noa_status') cell.append(urbanLinks(variant.urbanReview));
+    return cell;
+  }
   const facts = variant.observations.filter(obs => valid(obs.specs[field]));
   const {byScope} = CarsCore.groupEvidence(facts,obs => field === 'key_types'
     ? CarsCore.enumSetKey(keyMembers(obs.specs[field])) : obs.specs[field],obs => scopeOf(obs.specs,field));
@@ -1682,6 +2055,7 @@ function openSheet(variant) {
   label($('#sheet-title'),...names(variant));
   label($('#close-sheet'),'Close','关闭');
   box.replaceChildren();
+  if (variant.urbanReview) box.append(urbanPanel(variant.urbanReview));
   for (const obs of variant.observations) {
     const source = evidence(data,obs);
     const line=part('div','source-credit');
@@ -1731,10 +2105,19 @@ function openSheet(variant) {
   $('#sheet').showModal();
   $('#sheet').scrollTop = 0;
 }
+function comparisonUrl(variants) {
+  const slugs=uniq(variants.map(v=>v.urbanReview?.reviewSlug));
+  if (slugs.length<2 || slugs.some(v=>!v)) return null;
+  return urbanRegister.comparison+'?v='+encodeURIComponent(slugs.join(','));
+}
 function comparison() {
   const variants = comparisons.rows(selected);
   $('#comparison').hidden = $('#clear').hidden = view === 'fleet' || !variants.length;
   if ($('#comparison').hidden) return;
+  const target=$('#urbanCompare'), url=comparisonUrl(variants);
+  target.hidden=!url;
+  if (url) target.href=url;
+  else target.removeAttribute('href');
   const head = element('thead'), header = element('tr'), body = element('tbody');
   header.append(bi('th','Specification','参数'),...variants.map(v => bi('th',...names(v))));
   head.append(header);
@@ -1775,9 +2158,95 @@ function tableValue(item,key) {
   if (!cell.childElementCount) cell.textContent = '—';
   return cell;
 }
+function urbanLinks(review) {
+  const links=part('div','urban-links');
+  for (const ref of review.links) {
+    const source=ref.source==='AU manufacturer'?['AU official','澳洲官网']:[ref.source,ref.source];
+    const a=bi('a',source[0]+' · '+ref.label[0],source[1]+' · '+ref.label[1]);
+    a.href=ref.url;
+    a.target='_blank';
+    a.rel='noopener noreferrer';
+    links.append(a);
+  }
+  return links;
+}
+function urbanPanel(review) {
+  const wrap=part('section','urban-detail');
+  const s=review.specs;
+  const [en,zh]=words('noa_status',s.noa_status);
+  wrap.append(bi('h3','City NOA · '+en,'城市领航 · '+zh));
+  if (s.city_noa) {
+    wrap.append(bi('b',s.noa_system+' · AUD '+s.noa_monthly+'/month',s.noa_system+' · 每月 '+s.noa_monthly+' 澳元'));
+    wrap.append(bi('p','Check HW4, software rollout and an active subscription for this vehicle. The driver must supervise and be ready to take over.',
+      '澳洲车系提供此服务，具体车辆需确认 HW4、软件推送及订阅状态。驾驶员必须全程监督并随时接管。'));
+  } else if (s.noa_status==='Announced for AU') {
+    wrap.append(bi('p','XPENG plans NGP in Australia in 2027. No activation or upgrade is confirmed for this version.',
+      '小鹏计划于 2027 年在澳洲推出 NGP，尚未确认此版本能够使用或升级。'));
+  } else {
+    wrap.append(bi('p','Australian city driving is unconfirmed for this version.','此版本在澳洲能否使用城市领航仍需核实。'));
+  }
+  if (review.technical==='urban-supervised') wrap.append(bi('p',
+    'EVKX · The urban criterion is following a destination through junctions and turns under supervision.',
+    'EVKX · 城市领航需要在驾驶员监督下，按目的地路线通过路口并转弯。'));
+  if (review.technical==='urban-china') wrap.append(bi('p',
+    'EVKX · City NGP is described for China. It does not confirm an Australian release.',
+    'EVKX · City NGP 的技术说明涉及中国市场，不能证明澳洲已经开放。'));
+  if (review.links.some(link=>link.source==='AI.Cars')) wrap.append(bi('p',...urbanCases[review.context]));
+  wrap.append(urbanLinks(review),bi('small','Reviewed '+review.reviewed+' · Review by '+review.reviewBy,
+    '核验于 '+review.reviewed+' · 复核期限 '+review.reviewBy));
+  return wrap;
+}
+function selectUrban(key,rule) {
+  state.q='';
+  state.filters={[key]:rule};
+  startOver();
+  redraw();
+  const target=mode==='table'?$('#tableWrap'):$('#cardList');
+  target.scrollIntoView({block:'start'});
+}
+function renderUrban() {
+  const wrap=$('#urbanPanel');
+  const reviewed=rows.filter(item=>item.row.urbanReview);
+  wrap.hidden=view==='fleet' || !reviewed.length;
+  if (wrap.hidden) return;
+  const wasOpen=wrap.querySelector('details')?.open || false;
+  wrap.replaceChildren();
+  const row=part('div','urban-row');
+  const heading=part('div','urban-copy');
+  heading.append(bi('b','City NOA · Australian availability','城市 NOA · 澳洲专项核验'),
+    bi('small','Includes paid access. Confirm hardware and activation for each car.','含付费订阅。具体车辆需核实硬件和开通状态。'));
+  const rule=coreRule(coreByKey.get('city_noa'));
+  const count=classifyRows(rows,{q:'',order:[],filters:{city_noa:rule}}).exact.length;
+  const only=action('text-button','City NOA only ('+count+')','只筛城市 NOA（'+count+' 款）',()=>selectUrban('city_noa',rule));
+  only.disabled=!count;
+  only.title=plain('Replace the current filters with confirmed AU offers','替换当前条件，仅筛选在澳洲提供的服务');
+  row.append(heading,only);
+  const drawer=part('details','urban-drawer');
+  drawer.open=wasOpen;
+  drawer.append(bi('summary','Check sources & rollout','查看核验渠道与开放计划'));
+  drawer.append(bi('p','These shortcuts replace other filters. Reference coverage is not a positive result. International reviews never set AU availability, prices or equipment.',
+    '以下快捷筛选会替换现有条件。核验渠道仅代表有对应资料。海外评测不参与澳洲开放状态、定价和标配判定。'));
+  const filters=part('div','urban-actions');
+  for (const [key,v] of [['noa_sources','AU manufacturer'],['noa_sources','EVKX'],['noa_sources','AI.Cars'],['noa_status','Announced for AU']]) {
+    const n=reviewed.filter(item=>item.values[key].includes(v)).length;
+    if (!n) continue;
+    const suffix=' ('+n+')';
+    filters.append(action('text-button',v+suffix,(urbanLabels[v]||v)+suffix,()=>selectUrban(key,{op:'any',values:[v]})));
+  }
+  drawer.append(filters,urbanLinks({links:[
+    {source:'EVKX',label:['Urban assistance definition','城市领航判定依据'],url:urbanRegister.definition},
+    {source:'AI.Cars',label:['Driver assistance comparison','驾驶辅助对比'],url:urbanRegister.comparison}
+  ]}));
+  wrap.append(row,drawer);
+}
 function sources() {
   const box = $('#sources');
   box.replaceChildren(bi('h2','Data sources','数据来源'));
+  if (data.variants.some(v=>v.urbanReview)) {
+    box.append(bi('p','City NOA reviews use Australian manufacturer guidance. EVKX and AI.Cars provide context only. Last reviewed '+urbanRegister.reviewed+'.',
+      '城市 NOA 专项核验以澳洲车企官网为准。EVKX 及 AI.Cars 仅作技术和市场对照。上次核验日期 '+urbanRegister.reviewed+'。'));
+    box.append(linkFor('EVKX.net',urbanRegister.definition),document.createTextNode(' · '),linkFor('AI.Cars',urbanRegister.comparison));
+  }
   const {carexpert,carsales,carfitt} = data.sources;
   if (carexpert) box.append(linkFor(carexpert.name,carexpert.url),bi('p',(carexpert.observed ? carexpert.observed+' · ' : '')+
     'Australian model specifications, dimensions, weights, charging capabilities and standard equipment.',
@@ -1788,8 +2257,8 @@ function sources() {
   if (carfitt) box.append(linkFor(carfitt.name,carfitt.url),bi('p',(carfitt.observed ? carfitt.observed+' · ' : '')+
     'Australian vehicle specifications, eight-state drive-away prices, price dates and 5-year servicing estimates.',
     (carfitt.observed ? carfitt.observed+' · ' : '')+'澳洲在售车型参数、八州及领地上路价、价格更新日期与五年保养估算。'));
-  if (!carexpert && !carsales && !carfitt) {
-    box.append(...Object.values(data.sources).map(s => linkFor(s.name,s.url)));
+  for (const [id,s] of Object.entries(data.sources)) {
+    if (!Object.hasOwn(summarySourceLabels,id)) box.append(element('p'),linkFor(s.name,s.url));
   }
 }
 function cardOptions() {
@@ -1882,8 +2351,11 @@ const summarySourceLabels = {
   carsales: ['carsales', 'carsales 覆盖'],
   carfitt: ['CarFitt', 'CarFitt 覆盖'],
 };
+function catalogueSources(sourcesMap) {
+  return [...Object.keys(summarySourceLabels),'bevdir','kia','aaa'].filter(id=>sourcesMap?.[id]);
+}
 function overviewStats(items, sourcesMap) {
-  const configured = ['carexpert', 'carsales', 'carfitt'].filter(id => sourcesMap?.[id]);
+  const configured = catalogueSources(sourcesMap);
   const activeIds = configured.length
     ? configured
     : Object.keys(sourcesMap || {}).filter(id => id !== 'bitre').slice(0, 3);
@@ -2053,7 +2525,7 @@ function redraw() {
   $('#resetFilters').title=plain('Restore default filters','恢复默认筛选');
   $('#resetFilters').setAttribute('aria-label',$('#resetFilters').title);
   $('#saleScopeSection').hidden=fleet;
-  const directories=['carexpert','carsales','carfitt'].filter(id=>data.sources[id]);
+  const directories=catalogueSources(data.sources);
   $('#catalogueLabel').hidden=!directories.length;
   $('#catalogueList').replaceChildren(...directories.map(id=>{
     const name=data.sources[id].name;
@@ -2088,6 +2560,7 @@ function redraw() {
   }
   for(const el of document.querySelectorAll('.panel-toggle')) panelToggle(el);
   updateLayout();
+  renderUrban();
   renderCenterFilters();
   renderFieldEditor();
   historyList();
@@ -2111,6 +2584,7 @@ function switchView(next) {
 }
 function setup(catalogue) {
   data=catalogue;
+  reviewCatalogue(data);
   comparisons=indexComparisons(data.variants);
   mobile=matchMedia('(max-width: 720px)');
   mobile.addEventListener('change',()=>{renderCenterFilters();syncConditions();});
