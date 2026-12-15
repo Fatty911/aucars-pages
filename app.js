@@ -1929,8 +1929,12 @@ function overview(columns) {
     ].map(([id, en, zh, n]) => makeCell(id, en, zh, n));
   } else {
     const stats = overviewStats(rows, data.sources);
+    const multiPct = rows.length ? ((stats.twoSource + stats.threeSource) / rows.length * 100).toFixed(1) : '0.0';
     const multi = element('div');
-    multi.title = plain('Variants matched across 2 / 3 sources', '双源对齐 / 三源对齐车型数');
+    multi.title = plain(
+      `Variants matched across 2 / 3 sources (${multiPct}% multi-source)`,
+      `双源对齐 / 三源对齐车型数（多源率 ${multiPct}%）`,
+    );
     const strong = element('strong');
     const dual = element('span', fmt(stats.twoSource));
     dual.id = 'verifiedCount';
