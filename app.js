@@ -306,7 +306,6 @@ const urbanRegister = {
   "market": "AU",
   "reviewed": "2026-12-15",
   "reviewBy": "2027-03-15",
-  "definition": "https://evkx.net/technology/point-to-point-level-2/",
   "comparison": "https://www.ai.cars/compare",
   "models": [
     {
@@ -340,9 +339,7 @@ const urbanRegister = {
         "https://www.tesla.com/ownersmanual/model3/en_au/GUID-2CB60804-9CEA-4F4B-8B04-09B991368DC5.html",
         "https://www.tesla.com/en_au/model3/design"
       ],
-      "ek": "tesla/model_3",
       "ai": "tesla-model-3",
-      "technical": "urban-supervised",
       "context": "supervised"
     },
     {
@@ -376,10 +373,8 @@ const urbanRegister = {
         "https://www.tesla.com/ownersmanual/modely/en_au/GUID-2CB60804-9CEA-4F4B-8B04-09B991368DC5.html",
         "https://www.tesla.com/en_au/modely/design"
       ],
-      "ek": "tesla/model_y",
       "ai": "tesla-model-y",
       "aiL": "tesla-model-y-l",
-      "technical": "urban-supervised",
       "context": "supervised"
     },
     {
@@ -394,9 +389,7 @@ const urbanRegister = {
         "https://www.xpeng.com/au/news/019fa21eb07f9f8481378a02820600a9",
         "https://store.xpeng.com/au/configurator/NEW_G6R"
       ],
-      "ek": "xpeng/g6",
       "ai": "xpeng-g6",
-      "technical": "urban-china",
       "context": "china-g6"
     },
     {
@@ -411,8 +404,6 @@ const urbanRegister = {
         "https://www.xpeng.com/au/news/019fa21eb07f9f8481378a02820600a9",
         "https://www.xpeng.com/au/model/L03"
       ],
-      "ek": "xpeng/l03",
-      "technical": "urban-china",
       "context": "rollout"
     },
     {
@@ -427,8 +418,6 @@ const urbanRegister = {
         "https://www.xpeng.com/au/news/019fa21eb07f9f8481378a02820600a9",
         "https://www.xpeng.com/au/model/X9"
       ],
-      "ek": "xpeng/x9",
-      "technical": "urban-china",
       "context": "rollout"
     },
     {
@@ -440,9 +429,7 @@ const urbanRegister = {
       "oem": [
         "https://bydautomotive.com.au/atto-2"
       ],
-      "ek": "byd/atto_2",
       "ai": "byd-atto-2",
-      "technical": "reference",
       "context": "australia-diff"
     },
     {
@@ -454,9 +441,7 @@ const urbanRegister = {
       "oem": [
         "https://bydautomotive.com.au/atto-3-evo"
       ],
-      "ek": "byd/atto_3",
       "ai": "byd-atto-3",
-      "technical": "reference",
       "context": "export-diff"
     },
     {
@@ -468,9 +453,7 @@ const urbanRegister = {
       "oem": [
         "https://bydautomotive.com.au/atto-3-evo"
       ],
-      "ek": "byd/atto_3",
       "ai": "byd-atto-3",
-      "technical": "reference",
       "context": "export-diff"
     },
     {
@@ -482,9 +465,7 @@ const urbanRegister = {
       "oem": [
         "https://bydautomotive.com.au/sealion-7"
       ],
-      "ek": "byd/sealion_7",
       "ai": "byd-sealion-7",
-      "technical": "reference",
       "context": "export-diff"
     },
     {
@@ -496,9 +477,7 @@ const urbanRegister = {
       "oem": [
         "https://bydautomotive.com.au/shark-6"
       ],
-      "ek": null,
       "ai": "byd-shark-6",
-      "technical": "reference",
       "context": "australia-diff"
     },
     {
@@ -508,9 +487,7 @@ const urbanRegister = {
       "decision": "unverified",
       "scope": "reference",
       "oem": [],
-      "ek": "zeekr/7x",
       "ai": "zeekr-7x",
-      "technical": "reference",
       "context": "export-diff"
     },
     {
@@ -522,9 +499,7 @@ const urbanRegister = {
       "oem": [
         "https://www.bmw.com.au/en/models/x-series/ix3/bmw-ix3.html"
       ],
-      "ek": "bmw/ix3",
       "ai": "bmw-ix3",
-      "technical": "reference",
       "context": "highway"
     },
     {
@@ -536,9 +511,7 @@ const urbanRegister = {
       "oem": [
         "https://www.volvocars.com/au/cars/ex90-electric/"
       ],
-      "ek": "volvo/ex90",
       "ai": "volvo-ex90",
-      "technical": "reference",
       "context": "sensors"
     }
   ]
@@ -546,12 +519,7 @@ const urbanRegister = {
 // END AU urban assist references
 
 // Keep the regional review separate from portal observations, prices and source counts.
-const urbanFields = new Set(['city_noa','noa_status','noa_system','noa_monthly','noa_sources','noa_evkx','noa_ai']);
-const techScopes = {
-  'urban-supervised':'Supervised city navigation',
-  'urban-china':'City navigation in China',
-  reference:'Model reference only'
-};
+const urbanFields = new Set(['city_noa','noa_status','noa_system','noa_monthly','noa_sources','noa_ai']);
 const marketScopes = {
   supervised:'Supervised FSD', 'china-g6':'China-market XNGP', 'export-diff':'Regional differences',
   'australia-diff':'AU driver aids, city scope unknown', highway:'Motorway assistance', sensors:'Hardware and software'
@@ -564,9 +532,6 @@ const urbanLabels = {
   'Conflicting evidence':'来源有分歧',
   'HW3 rollout unconfirmed':'HW3 开放时间未确定',
   'Hardware unverified':'硬件资格待核实',
-  'Supervised city navigation':'受监督的城市领航',
-  'City navigation in China':'中国市场城市领航',
-  'Model reference only':'仅有车系资料',
   'Supervised FSD':'受监督的 FSD',
   'China-market XNGP':'中国版 XNGP',
   'Regional differences':'各市场配置不同',
@@ -605,18 +570,15 @@ function urbanReview(row,market,today) {
     label:ref.decision==='subscription' ? [['Eligibility','开通条件'],['Owner’s manual','车主手册'],['Order options','选配页']][i]
       : ref.decision==='announced' && !i ? ['AU announcement','澳洲公告'] : ['AU model page','澳洲车型页']
   });
-  if (ref.ek) links.push({source:'EVKX',label:['Model family','车系资料'],url:'https://evkx.net/models/'+ref.ek+'/'});
-  if (ref.technical!=='reference') links.push({source:'EVKX',label:['Urban assistance','城市领航定义'],url:urbanRegister.definition});
   const reviewSlug=ref.aiL && /^L Premium\b/i.test(row.trim) ? ref.aiL : ref.ai;
   if (reviewSlug) links.push(
     {source:'AI.Cars',label:['Market review','市场差异'],url:'https://www.ai.cars/reviews/'+reviewSlug},
     {source:'AI.Cars',label:['Compare','站内对比'],url:urbanRegister.comparison+'?v='+encodeURIComponent(reviewSlug)}
   );
   const specs={noa_status:'Reference only',noa_sources:uniq(links.map(l=>l.source))};
-  if (ref.ek) specs.noa_evkx=techScopes[ref.technical];
   if (reviewSlug) specs.noa_ai=marketScopes[ref.context];
   const review={market,scope:ref.scope,reviewed:urbanRegister.reviewed,reviewBy:urbanRegister.reviewBy,
-    technical:ref.technical,context:ref.context,reviewSlug,links,specs};
+    context:ref.context,reviewSlug,links,specs};
   if (today<urbanRegister.reviewed || today>urbanRegister.reviewBy) {
     specs.noa_status='Needs review';
     return review;
@@ -654,7 +616,7 @@ function reviewCatalogue(catalogue,today=urbanToday()) {
       review.checks=check;
       if (check.conflict===true && (review.specs.city_noa || review.plan)) {
         review.specs={noa_status:'Conflicting evidence',noa_sources:review.specs.noa_sources,
-          noa_evkx:review.specs.noa_evkx,noa_ai:review.specs.noa_ai};
+          noa_ai:review.specs.noa_ai};
         delete review.plan;
         delete review.requirements;
       }
@@ -837,7 +799,6 @@ const definitions = [
   ['noa_system',8,'City NOA system','城市领航系统'],
   ['noa_monthly',8,'City NOA per month (AUD)','城市领航月费（澳元）',1],
   ['noa_sources',8,'City NOA references','城市领航核验渠道'],
-  ['noa_evkx',8,'EVKX · technical scope','EVKX · 技术范围'],
   ['noa_ai',8,'AI.Cars · review scope','AI.Cars · 评测范围'],
   ['app_control',9,'Remote app control','手机远程控制'],
   ['phone_key',9,'Bluetooth or UWB key','手机蓝牙或 UWB 钥匙'],
@@ -1096,14 +1057,15 @@ function fieldCount(row) {
     keyOf: key => key.startsWith('da_') ? 'regional_price' : key
   });
 }
-function indexRow(row, catalogue) {
+function indexRow(row, catalogue, current=beijingMonth(), months) {
   const values = {}, search = [];
   for (const f of definitions) {
     const items = entries(row, f.key, catalogue);
     values[f.key] = items;
     for (const item of items) search.push(...words(f.key,item));
   }
-  return {row, values, search:norm(search.join(' '))};
+  const onSale=!row.fuels && rowIsOnSale(row,current,catalogue,months);
+  return {row, values, onSale, search:norm(search.join(' '))};
 }
 function filterField(item, key, rule) {
   const values = item.values[key];
@@ -1152,6 +1114,7 @@ const compareRows = CarsCore.compareByValue(
 function* searchCandidates(source, config) {
   const terms = norm(config.q).split(/\s+/);
   for (const original of source) {
+    if (config.saleScope==='onSale' && !original.row.fuels && !original.onSale) continue;
     const item = subsetFleet(original,config.filters);
     if (item && terms.every(term => item.search.includes(term))) yield item;
   }
@@ -1186,7 +1149,7 @@ const hierarchy = [
     ['Efficiency','能耗与排放','fuel_l_100km urban_l extra_l tank_l co2 energy_kwh_100km'],
     ['Charging','充电','minutes window from_pct ac_kw dc_kw v2l to_pct charger_kw charger_v added_km charge']]],
   ['Driver assistance','辅助/操控',[
-    ['Intelligent driving','智能驾驶','city_noa noa_status noa_system noa_monthly noa_sources noa_evkx noa_ai adaptive_cruise lane_keep lane_follow blind_assist blind_detect speed_assist fatigue_alert cabin_camera'],
+    ['Intelligent driving','智能驾驶','city_noa noa_status noa_system noa_monthly noa_sources noa_ai adaptive_cruise lane_keep lane_follow blind_assist blind_detect speed_assist fatigue_alert cabin_camera'],
     ['Safety & braking','安全与制动辅助','sentry pressure_display tpms pedestrian_aeb aeb abs esc multi_brake rear_cross reverse_brake exit_warning child_lock isofix front_airbags side_airbags curtain centre_airbag knee_airbag'],
     ['Parking','泊车辅助','parking_sensors side_sensors around_camera blind_camera rear_camera remote_park'],
     ['Crash testing','碰撞测试','rating stars rating_year van_score safety']]],
@@ -1218,13 +1181,89 @@ const basicColumns = ['trim','powertrain','drivetrain','city_noa','noa_status','
   'model_year','seats','body','transmission','displacement_cc','engine_l','engine_kw','power_hp','torque_nm','system_kw','fuel_l_100km',
   'range_km','battery_kwh','usable_kwh','dc_kw','accel_s','energy_kwh_100km','minutes','window','charger_kw','safety','wheelbase_mm','boot_l',
   'around_camera','adaptive_cruise','heated_front','cooled_front','driver_memory','rain_sensor','auto_lights','source','registrations'];
+// Match the Chinese catalogue's calendar boundary even on an Australian device.
+function beijingMonth(now=new Date()) {
+  const local = new Date(now.getTime()+8*3600000);
+  return local.getUTCFullYear()*12 + local.getUTCMonth();
+}
+function launchMonths(row) {
+  const months=[];
+  for (const entry of [row,...row.observations]) {
+    for (const fields of [entry,entry.specs || {}]) {
+      for (const key of ['launch_month','launch_date','listing_month','listing_date']) {
+        const text=String(fields[key] || '');
+        for (const m of text.matchAll(/(?:^|[^\d])((?:19|20)\d{2})\s*[.\/年-]\s*(0?[1-9]|1[0-2])(?!\d)/g)) {
+          months.push(Number(m[1])*12+Number(m[2])-1);
+        }
+      }
+    }
+  }
+  return months;
+}
+function keepListingMonth(row, current, months=launchMonths(row)) {
+  if (months.length) {
+    const first=Math.min(...months);
+    return first>current-36 && first<=current;
+  }
+  // Legacy snapshots without a launch month use a three-model-year floor.
+  // AU has no counterpart to the source-specific missing-year exception for Yiche.
+  return Number(row.model_year)>=Math.floor(current/12)-2;
+}
+function shortRangeBev(row) {
+  const specs=row.observations.map(o=>o.specs);
+  const fuels=uniq(specs.map(s=>s.powertrain).filter(valid));
+  if (fuels.length!==1 || fuels[0]!=='BEV') return false;
+  const ranges=specs.flatMap(s=>[s.range_km,s.range_wltp_km,s.range_adr_km])
+    .map(Number).filter(km=>Number.isFinite(km) && km>0 && km!==999);
+  return ranges.length>0 && Math.max(...ranges)<=300;
+}
+function listedNewInAustralia(o, catalogue) {
+  // Only a published Australian new-car price-list entry from the current
+  // source snapshot qualifies. Historical "price when new" isn't an offer.
+  const src=catalogue.sources?.carfitt;
+  if (catalogue.market!=='AU' || catalogue.demo || o.source!=='carfitt' ||
+      !src || !/^https:\/\/carfitt\.com\/au\//.test(src.url) || !o.slug ||
+      o.date!==src.observed || !/^\d{4}-\d{2}-\d{2}$/.test(o.date) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(o.price_date) || o.price_date>o.date) return false;
+  const s=o.specs;
+  return (s.price_basis==='msrp_excl_on_roads' && s.price_aud>0) ||
+    Object.keys(s).some(k=>/^da_(nsw|vic|qld|sa|wa|act|tas|nt)$/.test(k) && s[k]>0);
+}
+function rowIsOnSale(row, current, catalogue, months=launchMonths(row)) {
+  if (months.length && months[0]>current) return false;
+  let approved=false;
+  for (const entry of [row,...row.observations]) {
+    for (const fields of [entry,entry.specs || {}]) {
+      for (const key of ['sale_status','sales_status','listing_status','on_sale']) {
+        if (!valid(fields[key])) continue;
+        for (const part of String(fields[key]).split(/[|;；]/)) {
+          const status=norm(part).replace(/[\s_-]/g,'');
+          if (!status) continue;
+          if (!['approved','onsale','在售','销售中','在售中','true'].includes(status)) return false;
+          approved=true;
+        }
+      }
+    }
+  }
+  return approved || row.observations.some(o=>listedNewInAustralia(o,catalogue));
+}
+function saleInventory(catalogue,current) {
+  const result=[];
+  for (const row of catalogue.variants) {
+    const months=launchMonths(row);
+    if (!keepListingMonth(row,current,months) || shortRangeBev(row)) continue;
+    result.push(indexRow(row,catalogue,current,months));
+  }
+  return result;
+}
 function defaults(fleet) {
-  return {q:'',filters:fleet ? {} : initialConditions(),order:[fleet ? {field:'total',dir:'desc'} : {field:'msrp',dir:'asc'}],
+  return {q:'',saleScope:fleet ? null : 'onSale',filters:fleet ? {} : initialConditions(),order:[fleet ? {field:'total',dir:'desc'} : {field:'msrp',dir:'asc'}],
     columns:fleet ? ['make','model','built','fuels','total'] : [...basicColumns],
     cardOrder:fleet ? 'total:desc' : 'msrp:asc'};
 }
 function initView(fleet) {
-  const indexed = (fleet ? data.fleet : data.variants).map(row => indexRow(row,data));
+  const scopeMonth=beijingMonth();
+  const indexed = fleet ? data.fleet.map(row=>indexRow(row,data)) : saleInventory(data,scopeMonth);
   const visible = columnKeys(indexed,{columns:[...paths.keys()]}).map(k => byKey[k]).filter(Boolean);
   const choices = {};
   for (const f of visible) {
@@ -1236,7 +1275,7 @@ function initView(fleet) {
     initial.order = [{field:'make',dir:'asc'}];
     initial.cardOrder = 'model:asc';
   }
-  return {indexed, visible, initial, choices, config:structuredClone(initial)};
+  return {indexed, scopeMonth, visible, initial, choices, config:structuredClone(initial)};
 }
 const ui = (id,...pair) => label($('#'+id),...pair);
 function part(tag,cls,...text) {
@@ -1406,18 +1445,13 @@ function syncConditions() {
   }
   const chosen = Object.entries(state.filters);
   $('#selectedTags').replaceChildren(...chosen.map(([key,r])=>tag(key,r)));
-  const advanced = chosen.filter(([k,r])=>!r.core && k!=='coverage');
+  const advanced = chosen.filter(([k,r])=>!r.core);
   $('#activeFilters').replaceChildren(...advanced.map(([key,r])=>tag(key,r)));
   $('#clearFieldFilters').hidden = !advanced.length;
   const n = chosen.filter(([,r])=>r.core).length;
   ui('coreNote',view==='fleet'?'BITRE':n+' / 24 active',view==='fleet'?'登记统计':'已启用 '+n+' / 24 项');
-  for (const b of document.querySelectorAll('#coverage button')) {
-    const selected = state.filters.coverage?.values;
-    segment(b,b.value ? selected?.includes(b.value)===true : !selected);
-  }
-  for (const b of document.querySelectorAll('#catalogueList button')) {
-    segment(b,state.filters.source?.values?.includes(b.value)===true);
-  }
+  segment($('#saleScopeOnSale'),state.saleScope==='onSale');
+  segment($('#saleScopeAll'),state.saleScope==='all');
 }
 function bindRange(box, f, core=false) {
   const rule = state.filters[f.key];
@@ -1915,6 +1949,7 @@ function restore(input) {
     const config = structuredClone(input);
     if (!Array.isArray(config.columns) || !Array.isArray(config.order) || typeof config.q!=='string' ||
       !config.filters || typeof config.filters!=='object' || Array.isArray(config.filters)) throw new Error();
+    config.saleScope=view==='fleet' ? null : config.saleScope==='all' ? 'all' : 'onSale';
     for (const [k,r] of Object.entries(config.filters)) {
       if (!Object.hasOwn(byKey,k) || !Object.hasOwn(options,r.op)) throw new Error();
       if (r.op==='any' && (!Array.isArray(r.values) || !r.values.every(v=>['string','number'].includes(typeof v)))) throw new Error();
@@ -2197,12 +2232,6 @@ function urbanPanel(review) {
   } else {
     wrap.append(bi('p','Australian city driving is unconfirmed for this version.','此版本在澳洲能否使用城市领航仍需核实。'));
   }
-  if (review.technical==='urban-supervised') wrap.append(bi('p',
-    'EVKX · The urban criterion is following a destination through junctions and turns under supervision.',
-    'EVKX · 城市领航需要在驾驶员监督下，按目的地路线通过路口并转弯。'));
-  if (review.technical==='urban-china') wrap.append(bi('p',
-    'EVKX · City NGP is described for China. It does not confirm an Australian release.',
-    'EVKX · City NGP 的技术说明涉及中国市场，不能证明澳洲已经开放。'));
   if (review.links.some(link=>link.source==='AI.Cars')) wrap.append(bi('p',...urbanCases[review.context]));
   wrap.append(urbanLinks(review),bi('small','Reviewed '+review.reviewed+' · Review by '+review.reviewBy,
     '核验于 '+review.reviewed+' · 复核期限 '+review.reviewBy));
@@ -2212,9 +2241,9 @@ function sources() {
   const box = $('#sources');
   box.replaceChildren(bi('h2','Data sources','数据来源'));
   if (data.variants.some(v=>v.urbanReview)) {
-    box.append(bi('p','City NOA reviews use Australian manufacturer guidance. EVKX and AI.Cars provide context only. Last reviewed '+urbanRegister.reviewed+'.',
-      '城市 NOA 专项核验以澳洲车企官网为准。EVKX 及 AI.Cars 仅作技术和市场对照。上次核验日期 '+urbanRegister.reviewed+'。'));
-    box.append(linkFor('EVKX.net',urbanRegister.definition),document.createTextNode(' · '),linkFor('AI.Cars',urbanRegister.comparison));
+    box.append(bi('p','Australian manufacturers confirm local City NOA offers. AI.Cars provides context. Reviewed '+urbanRegister.reviewed+'.',
+      '城市 NOA 开放情况以澳洲官网为准。AI.Cars 供参考。核验日期 '+urbanRegister.reviewed+'。'));
+    box.append(linkFor('AI.Cars',urbanRegister.comparison));
   }
   const {carexpert,carsales,carfitt} = data.sources;
   if (carexpert) box.append(linkFor(carexpert.name,carexpert.url),bi('p',(carexpert.observed ? carexpert.observed+' · ' : '')+
@@ -2275,8 +2304,11 @@ function renderEvidence(gaps) {
           redraw();
         }));
     }
-    if (!matches.length && Object.keys(state.filters).length) row.append(action('text-button',
-      'Clear filters · all '+fmt(rows.length)+' variants','清空筛选，浏览全部 '+fmt(rows.length)+' 个版本',clearFilters));
+    if (!matches.length && Object.keys(state.filters).length) {
+      const n=state.saleScope==='onSale' ? rows.filter(item=>item.onSale).length : rows.length;
+      row.append(action('text-button','Clear filters · '+fmt(n)+' variants in scope',
+        '清空筛选，浏览当前范围内 '+fmt(n)+' 个版本',clearFilters));
+    }
     panel.append(row);
   }
   if (oneMissing.length) {
@@ -2369,8 +2401,8 @@ function overview(columns) {
       ['columnCount','Visible columns','可见列',columns.length],
     ].map(([id, en, zh, n]) => makeCell(id, en, zh, n));
   } else {
-    const stats = overviewStats(rows, data.sources);
-    const multiPct = rows.length ? ((stats.twoSource + stats.threeSource) / rows.length * 100).toFixed(1) : '0.0';
+    const stats = overviewStats(data.variants, data.sources);
+    const multiPct = data.variants.length ? ((stats.twoSource + stats.threeSource) / data.variants.length * 100).toFixed(1) : '0.0';
     const multi = element('div');
     multi.title = plain(
       `Variants matched across 2 / 3 sources (${multiPct}% multi-source)`,
@@ -2385,7 +2417,7 @@ function overview(columns) {
     multi.append(part('span', 'summary-label', '2-source / 3-source', '双源 / 三源'), strong);
     cells = [
       makeCell('visibleCount', 'Current results', '当前结果', matches.length),
-      makeCell('totalCount', 'All records', '全部记录', rows.length),
+      makeCell('totalCount', 'All records', '全部记录', data.variants.length),
       multi,
       ...stats.sources.map(s => makeCell(s.id + 'Count', s.en, s.zh, s.count)),
       makeCell('columnCount', 'Visible columns', '可见列', columns.length),
@@ -2494,24 +2526,12 @@ function redraw() {
   $('#resetFilters').title=plain('Restore default filters','恢复默认筛选');
   $('#resetFilters').setAttribute('aria-label',$('#resetFilters').title);
   $('#saleScopeSection').hidden=fleet;
-  const directories=catalogueSources(data.sources);
-  $('#catalogueLabel').hidden=!directories.length;
-  $('#catalogueList').replaceChildren(...directories.map(id=>{
-    const name=data.sources[id].name;
-    const n=data.variants.filter(v=>v.observations.some(o=>o.source===id)).length;
-    const b=action('segment',name+' · '+n,(words('source',name)[1]||name)+' · '+n,()=>{
-      const values = new Set(state.filters.source?.values || []);
-      if (values.has(name)) values.delete(name); else values.add(name);
-      update('source',values.size ? {op:'any',values:[...values]} : null);
-      renderFieldEditor();
-    });
-    b.value=name;
-    return b;
-  }));
-  $('#coverage').replaceChildren(...[['','All vehicles','全部车型'],['Detailed','Detailed only','仅详细参数'],['Summary','Basic only','仅基础参数']].map(([v,en,zh])=>{
-    const b=action('segment',en,zh,()=>{update('coverage',v?{op:'any',values:[v]}:null);renderFieldEditor();});
-    b.value=v;return b;
-  }));
+  $('#saleScopeSection').setAttribute('aria-label',plain('Sales status filter','在售范围切换'));
+  $('#saleScopeSection .segmented').setAttribute('aria-label',plain('Sales status','在售范围'));
+  $('#saleScopeOnSale').title=plain('Only cars confirmed on sale by the recorded sources and already launched. Unknown status is excluded.',
+    '只显示已保存来源确认在售且上市时间已到的车型；未知状态不算在售。');
+  $('#saleScopeAll').title=plain('Cars launched in the last 36 months, including unknown sales status. Other filters still apply.',
+    '显示近36个月上市的车型，含未知销售状态；仍受其它已选条件约束。');
   optionsFor($('#cardSortSelect'),cardOptions(),state.cardOrder);
   optionsFor($('#tableDisplayMode'),[['paged','Paged','分页显示'],['all','All rows','单页全部']],allRows?'all':'paged');
   ui('displayLabel',...(fleet?['Model display','车系显示方式']:['Variant display','SKU 显示方式']));
@@ -2536,6 +2556,16 @@ function redraw() {
   sortLevels();
   render();
   sources();
+}
+function refreshSaleMonth() {
+  const previous=views.specs;
+  if (!previous || previous.scopeMonth===beijingMonth()) return;
+  const latest=initView(false);
+  latest.config=previous.config;
+  views.specs=latest;
+  const available=new Set(latest.indexed.map(item=>item.row.id));
+  for (const id of selected) if (!available.has(id)) selected.delete(id);
+  if (view==='specs') switchView('specs');
 }
 function switchView(next) {
   view=next;
@@ -2569,10 +2599,15 @@ function setup(catalogue) {
   $('#globalSearch').oninput=e=>{state.q=e.target.value;startOver();render();};
   $('#resetFilters').onclick=$('#restoreCoreDefaults').onclick=$('#mobileRestoreDefaults').onclick=resetView;
   $('#clearCoreFilters').onclick=clearFilters;
+  for (const [id,scope] of [['saleScopeOnSale','onSale'],['saleScopeAll','all']]) {
+    $('#'+id).onclick=()=>{state.saleScope=scope;startOver();redraw();};
+  }
+  setInterval(refreshSaleMonth,60000);
+  document.addEventListener('visibilitychange',refreshSaleMonth);
   $('#applyFilterRefresh').onclick=()=>{startOver();redraw();};
   $('#clear').onclick=()=>{selected.clear();render();};
   $('#clearFieldFilters').onclick=()=>{
-    state.filters=Object.fromEntries(Object.entries(state.filters).filter(([k,r])=>r.core || k==='coverage'));
+    state.filters=Object.fromEntries(Object.entries(state.filters).filter(([k,r])=>r.core));
     startOver();redraw();
   };
   $('#cardSortSelect').onchange=e=>{state.cardOrder=e.target.value;limit=30;render();};

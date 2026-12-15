@@ -6,8 +6,8 @@
   <title>AU Cars · Australian car specs and registrations · 澳洲汽车参数与登记</title>
   <meta name="description" content="Compare Australian car dimensions, engines, economy, comfort and driver assistance across petrol, diesel, hybrid and electric cars. 澳洲汽车参数与配置筛选。">
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=13">
-  <script defer src="app.js?v=14"></script>
+  <link rel="stylesheet" href="styles.css?v=15">
+  <script defer src="app.js?v=15"></script>
 </head>
 <body>
 <div class="app-shell">
@@ -72,12 +72,13 @@
           </div>
           <div class="center-condition-list" id="centerConditionList"></div>
         </section>
-        <section class="sale-scope" id="saleScopeSection">
-          <h3 data-ui="Core filters · Coverage|核心条件 · 参数范围"></h3>
-          <div class="segmented" id="coverage" role="group" aria-label="Coverage · 参数范围"></div>
-          <h3 id="catalogueLabel" data-ui="Browse by source|按数据来源查看"></h3>
-          <div id="catalogueList" aria-labelledby="catalogueLabel"></div>
-          <p class="scope-note" data-ui="Matches must meet every applicable filter. Cars missing just one core spec are listed separately when another core spec is confirmed. Availability is unverified.|匹配结果必须满足全部适用条件。已有其他核心条件核实、仅缺一项的版本单独列为待核实。澳洲来源未提供可靠的在售状态。"></p>
+        <section class="sale-scope" id="saleScopeSection" aria-label="在售范围切换">
+          <h3 data-ui="Core filters · Sales status|核心条件 · 销售范围"></h3>
+          <div class="segmented" role="group" aria-label="在售范围">
+            <button class="segment active" type="button" id="saleScopeOnSale" data-ui="On sale only|只显示在售"></button>
+            <button class="segment" type="button" id="saleScopeAll" data-ui="All models from the last three years|显示近三年全部车型"></button>
+          </div>
+          <p class="scope-note" data-ui="Shows cars launched in the last 36 months, by Beijing time. Battery electric cars must have a maximum reported range above 300 km. Unknown range is allowed. Cars with unknown sales status appear only in the three-year view.|按北京时间滚动保留近36个月上市的车型。纯电车型最高有效续航须超过300 km，续航未知不据此剔除。销售状态未知仅在“近三年全部”中显示。"></p>
         </section>
       </div>
       <div class="selected-tags-bar">
