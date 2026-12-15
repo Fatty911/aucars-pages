@@ -1877,29 +1877,76 @@ function updateStatus() {
       count+' 个匹配版本 · 另有 '+review+' 个待核实 · 已选 '+selected.size+' / 3 个对比');
   }
 }
+const summarySourceLabels = {
+  carexpert: ['CarExpert', 'CarExpert 覆盖'],
+  carsales: ['carsales', 'carsales 覆盖'],
+  carfitt: ['CarFitt', 'CarFitt 覆盖'],
+};
+function overviewStats(items, sourcesMap) {
+  const configured = ['carexpert', 'carsales', 'carfitt'].filter(id => sourcesMap?.[id]);
+  const activeIds = configured.length
+    ? configured
+    : Object.keys(sourcesMap || {}).filter(id => id !== 'bitre').slice(0, 3);
+  const perSource = Object.fromEntries(activeIds.map(id => [id, 0]));
+  let twoSource = 0, threeSource = 0;
+  for (const item of items) {
+    const obs = item.row ? item.row.observations : item.observations;
+    const seen = new Set((obs || []).map(o => o.source));
+    if (seen.size === 2) twoSource += 1;
+    else if (seen.size >= 3) threeSource += 1;
+    for (const id of activeIds) {
+      if (seen.has(id)) perSource[id] += 1;
+    }
+  }
+  return {
+    twoSource,
+    threeSource,
+    sources: activeIds.map(id => {
+      const [en, zh] = summarySourceLabels[id] || [sourcesMap?.[id]?.name || id, (sourcesMap?.[id]?.name || id) + ' 覆盖'];
+      return { id, en, zh, count: perSource[id] || 0 };
+    }),
+  };
+}
 function overview(columns) {
   const fleet = view==='fleet';
-  const specs = rows.filter(item=>item.values.coverage.includes('Detailed')).length;
-  const categories = [
-    ['visibleCount','Current results','当前结果',matches.length],
-    ['totalCount','All records','全部记录',rows.length],
-    ['modelCount','Matching models','匹配车系',modelGroups.length],
-    ...(fleet ? [
+  const makeCell = (id, en, zh, n, tip) => {
+    const cell = element('div'), strong = element('strong', fmt(n));
+    strong.id = id;
+    if (tip) cell.title = tip;
+    cell.append(part('span', 'summary-label', en, zh), strong);
+    return cell;
+  };
+  let cells;
+  if (fleet) {
+    cells = [
+      ['visibleCount','Current results','当前结果',matches.length],
+      ['totalCount','All records','全部记录',rows.length],
+      ['modelCount','Matching models','匹配车系',modelGroups.length],
       ['makeCount','Makes','品牌',uniq(rows.map(i=>i.row.make)).length],
       ['fuelCount','Fuel types','动力类型',uniq(rows.flatMap(i=>i.values.fuels)).length],
-      ['fleetTotal','Registered','登记数量',matches.reduce((n,i)=>n+i.row.total,0)]
-    ] : [
-      ['detailedCount','Detailed specs','详细版本',specs],
-      ['summaryCount','Basic specs','基础版本',rows.length-specs],
-      ['reviewCount','Missing one spec','仅缺一项待核实',oneMissing.length]
-    ]),
-    ['columnCount','Visible columns','可见列',columns.length]
-  ];
-  $('#summary').replaceChildren(...categories.map(([id,en,zh,n])=>{
-    const cell=element('div'), strong=element('strong',fmt(n));strong.id=id;
-    cell.append(part('span','summary-label',en,zh),strong);
-    return cell;
-  }));
+      ['fleetTotal','Registered','登记数量',matches.reduce((n,i)=>n+i.row.total,0)],
+      ['columnCount','Visible columns','可见列',columns.length],
+    ].map(([id, en, zh, n]) => makeCell(id, en, zh, n));
+  } else {
+    const stats = overviewStats(rows, data.sources);
+    const multi = element('div');
+    multi.title = plain('Variants matched across 2 / 3 sources', '双源对齐 / 三源对齐车型数');
+    const strong = element('strong');
+    const dual = element('span', fmt(stats.twoSource));
+    dual.id = 'verifiedCount';
+    const triple = element('span', fmt(stats.threeSource));
+    triple.id = 'tripleVerifiedCount';
+    strong.append(dual, ' / ', triple);
+    multi.append(part('span', 'summary-label', '2-source / 3-source', '双源 / 三源'), strong);
+    cells = [
+      makeCell('visibleCount', 'Current results', '当前结果', matches.length),
+      makeCell('totalCount', 'All records', '全部记录', rows.length),
+      multi,
+      ...stats.sources.map(s => makeCell(s.id + 'Count', s.en, s.zh, s.count)),
+      makeCell('columnCount', 'Visible columns', '可见列', columns.length),
+    ];
+  }
+  $('#summary').replaceChildren(...cells);
   $('#centerVisibleCount').textContent=fmt(modelGroups.length);
   if (modelGroups.length) ui('mobileViewResults','View '+modelGroups.length+' models','查看 '+modelGroups.length+' 个车系');
   else if (!$('#evidence').hidden) ui('mobileViewResults','View missing specs','查看缺项');
@@ -1943,19 +1990,40 @@ function panelToggle(el) {
   label(el,...(target.hidden ? ['Expand','展开']:['Collapse','收起']));
   el.onclick=()=>{target.hidden=!target.hidden;panelToggle(el);};
 }
+function formatBatchTime(stamp) {
+  const raw = String(stamp || '');
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(raw);
+  if (!m) return raw;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]));
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-AU', {
+    timeZone: 'Australia/Adelaide',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZoneName: 'short',
+  }).formatToParts(d).map(p => [p.type, p.value]));
+  const tz = parts.timeZoneName === 'GMT+10:30'
+    ? 'ACDT'
+    : parts.timeZoneName === 'GMT+9:30'
+      ? 'ACST'
+      : (parts.timeZoneName || 'ACST');
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${tz}`;
+}
 function renderMeta() {
   const meta=$('#dataMeta');
   meta.className='data-meta-grid';
-  const stamp=data.batch;
-  const time=/^\d{8}T\d{6}Z$/.test(stamp) ?
-    stamp.slice(0,4)+'-'+stamp.slice(4,6)+'-'+stamp.slice(6,8)+' '+stamp.slice(9,11)+':'+stamp.slice(11,13)+' UTC' : stamp;
+  const time=formatBatchTime(data.batch);
   meta.replaceChildren();
-  const add=(en,zh,v)=>{
+  const add=(en,zh,v,tip)=>{
     const line=part('div','data-meta-item');
+    if (tip) line.title=tip;
     line.append(part('span','data-meta-label',en,zh),part('span','data-meta-value',String(v)));
     meta.append(line);
   };
-  add('Batch','数据批次',time);
+  add('Batch','数据批次',time,plain('Australian Central Time (Australia/Adelaide)','澳大利亚中部时间（阿德莱德，ACST/ACDT）'));
   const dates = Object.values(data.sources || {}).map(s => s.observed).filter(Boolean).sort();
   if (view==='fleet' && data.sources.bitre) add('Register','登记时点',data.sources.bitre.observed);
   else if (dates.length) add('Updated','采集日期',dates.at(-1));
