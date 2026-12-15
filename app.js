@@ -2196,49 +2196,6 @@ function urbanPanel(review) {
     '核验于 '+review.reviewed+' · 复核期限 '+review.reviewBy));
   return wrap;
 }
-function selectUrban(key,rule) {
-  state.q='';
-  state.filters={[key]:rule};
-  startOver();
-  redraw();
-  const target=mode==='table'?$('#tableWrap'):$('#cardList');
-  target.scrollIntoView({block:'start'});
-}
-function renderUrban() {
-  const wrap=$('#urbanPanel');
-  const reviewed=rows.filter(item=>item.row.urbanReview);
-  wrap.hidden=view==='fleet' || !reviewed.length;
-  if (wrap.hidden) return;
-  const wasOpen=wrap.querySelector('details')?.open || false;
-  wrap.replaceChildren();
-  const row=part('div','urban-row');
-  const heading=part('div','urban-copy');
-  heading.append(bi('b','City NOA · Australian availability','城市 NOA · 澳洲专项核验'),
-    bi('small','Includes paid access. Confirm hardware and activation for each car.','含付费订阅。具体车辆需核实硬件和开通状态。'));
-  const rule=coreRule(coreByKey.get('city_noa'));
-  const count=classifyRows(rows,{q:'',order:[],filters:{city_noa:rule}}).exact.length;
-  const only=action('text-button','City NOA only ('+count+')','只筛城市 NOA（'+count+' 款）',()=>selectUrban('city_noa',rule));
-  only.disabled=!count;
-  only.title=plain('Replace the current filters with confirmed AU offers','替换当前条件，仅筛选在澳洲提供的服务');
-  row.append(heading,only);
-  const drawer=part('details','urban-drawer');
-  drawer.open=wasOpen;
-  drawer.append(bi('summary','Check sources & rollout','查看核验渠道与开放计划'));
-  drawer.append(bi('p','These shortcuts replace other filters. Reference coverage is not a positive result. International reviews never set AU availability, prices or equipment.',
-    '以下快捷筛选会替换现有条件。核验渠道仅代表有对应资料。海外评测不参与澳洲开放状态、定价和标配判定。'));
-  const filters=part('div','urban-actions');
-  for (const [key,v] of [['noa_sources','AU manufacturer'],['noa_sources','EVKX'],['noa_sources','AI.Cars'],['noa_status','Announced for AU']]) {
-    const n=reviewed.filter(item=>item.values[key].includes(v)).length;
-    if (!n) continue;
-    const suffix=' ('+n+')';
-    filters.append(action('text-button',v+suffix,(urbanLabels[v]||v)+suffix,()=>selectUrban(key,{op:'any',values:[v]})));
-  }
-  drawer.append(filters,urbanLinks({links:[
-    {source:'EVKX',label:['Urban assistance definition','城市领航判定依据'],url:urbanRegister.definition},
-    {source:'AI.Cars',label:['Driver assistance comparison','驾驶辅助对比'],url:urbanRegister.comparison}
-  ]}));
-  wrap.append(row,drawer);
-}
 function sources() {
   const box = $('#sources');
   box.replaceChildren(bi('h2','Data sources','数据来源'));
@@ -2560,7 +2517,6 @@ function redraw() {
   }
   for(const el of document.querySelectorAll('.panel-toggle')) panelToggle(el);
   updateLayout();
-  renderUrban();
   renderCenterFilters();
   renderFieldEditor();
   historyList();
