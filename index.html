@@ -6,8 +6,9 @@
   <title>AU Cars · Australian car specs and registrations · 澳洲汽车参数与登记</title>
   <meta name="description" content="Compare Australian car dimensions, engines, economy, comfort and driver assistance across petrol, diesel, hybrid and electric cars. 澳洲汽车参数与配置筛选。">
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=15">
-  <script defer src="app.js?v=15"></script>
+  <link rel="stylesheet" href="styles.css?v=16">
+  <script defer src="app.js?v=16"></script>
+  <meta name="au-catalogue" content="20261217T021740Z 5724734 0409209e8442a33f67849fe4436e1d86b05752e9d8034e33f469c3f5e58cfee7">
 </head>
 <body>
 <div class="app-shell">
@@ -42,6 +43,7 @@
     <section class="summary-strip" id="summary" aria-label="Overview · 数据概览"></section>
     <div id="factStats">
       <span id="status" role="status"></span>
+      <span id="auditStats"></span>
       <button class="link-button" id="clear" data-ui="Clear comparison|清空对比" hidden></button>
       <a href="#sources" data-ui="Sources|数据来源"></a>
     </div>
@@ -61,13 +63,20 @@
         <div class="center-count"><strong id="centerVisibleCount"></strong><span data-ui="Matching models|匹配车系"></span></div>
       </div>
       <div class="center-filters">
-        <section>
+        <section id="coreConditionSection">
           <div class="center-section-header">
             <h3 data-ui="Core filters|核心条件"></h3>
             <small id="coreNote"></small>
+            <button class="link-button" id="clearAllFilters" data-ui="Clear all filters|清空全部条件"></button>
+          </div>
+          <div class="center-condition-list" id="coreConditionList"></div>
+        </section>
+        <section>
+          <div class="center-section-header">
+            <h3 id="commonHeading" data-ui="Common filters|常见条件"></h3>
             <div class="center-section-actions">
-              <button class="text-button" id="clearCoreFilters" data-ui="Clear filters|清空筛选条件"></button>
-              <button class="text-button" id="restoreCoreDefaults" data-ui="Restore defaults|恢复默认筛选条件"></button>
+              <button class="text-button" id="clearCoreFilters" data-ui="Clear common &amp; field filters|清空常见和字段条件"></button>
+              <button class="text-button" id="restoreCoreDefaults" data-ui="Reset common filters|恢复常见条件默认值"></button>
             </div>
           </div>
           <div class="center-condition-list" id="centerConditionList"></div>
@@ -100,10 +109,11 @@
         <datalist id="pageSizeOptions"><option value="20"><option value="50"><option value="100"><option value="200"><option value="500"></datalist>
         <button class="text-button" id="applyPageSize" data-ui="Apply page size|应用每页条数"></button>
         <span id="tableRenderStatus" role="status"></span>
+          <button id="modelPicker" class="text-button" data-ui="Make / model / year|品牌 / 车系 / 年款"></button>
       </div>
       <div class="custom-sort-panel" id="customSortPanel">
         <h2 data-ui="Custom order|自定义排序"></h2>
-        <p data-ui="Add sort levels and list priority values separated by commas.|添加多个排序级别，可为每级填写按逗号分隔的关键字顺序。"></p>
+        <p data-ui="Separate priority values with commas or line breaks. Drag across cells and copy to a spreadsheet.|优先值可用逗号或换行分隔。拖选单元格后可复制到电子表格。"></p>
         <div id="customSortLevels"></div>
         <div class="custom-sort-actions">
           <button class="text-button" id="addSortLevel" data-ui="Add sort level|增加排序级别"></button>
@@ -125,6 +135,7 @@
       <section id="fieldFilterSection">
         <div class="panel-title-row"><h2 data-ui="Field filters|字段筛选"></h2><button class="link-button panel-toggle" aria-controls="fieldFilterBody"></button></div>
         <div id="fieldFilterBody">
+          <button id="sideModelPicker" class="link-button" data-ui="Make / model / year|品牌 / 车系 / 年款"></button>
           <div class="field-filter">
             <select id="fieldSelect"></select><select id="fieldOperator"></select>
             <div id="fieldEntry"></div>
@@ -148,6 +159,17 @@
             <button class="link-button" id="saveLocal" data-ui="Save filters|保存筛选"></button>
           </div>
           <p class="history-status" id="historyStatus" role="status"></p>
+          <details class="history-files">
+            <summary data-ui="Sync saved searches with a file|通过文件同步筛选历史"></summary>
+            <p data-ui="Use a private cloud folder or local disk. Export this dataset first, then open the file on your other device. Merging keeps both copies of different searches with the same name.|请使用私人云盘文件夹或本地磁盘。先导出当前数据集的历史，再在其他设备打开。合并时保留同名但条件不同的记录。"></p>
+            <div class="history-actions">
+              <button class="link-button" id="exportHistory" data-ui="Export history|导出历史"></button>
+              <button class="link-button" id="importHistory" data-ui="Open &amp; merge|打开并合并"></button>
+              <button class="link-button" id="writeHistory" hidden data-ui="Update file|更新文件"></button>
+              <input type="file" id="historyFile" hidden accept=".json,application/json">
+            </div>
+            <p id="fileStatus" role="status"></p>
+          </details>
           <div class="history-list" id="historyList"></div>
         </div>
       </section>
@@ -170,5 +192,14 @@
   <div id="sheet-body"></div>
 </dialog>
 <div class="enum-popup" role="dialog" id="enumPopup" hidden></div>
+<dialog id="modelDialog" aria-labelledby="modelTitle">
+  <h2 id="modelTitle" data-ui="Make / model / year|品牌 / 车系 / 年款"></h2>
+  <div id="modelChoices"></div>
+  <div class="enum-actions">
+    <button id="clearModels" data-ui="Clear|清空"></button>
+    <button id="cancelModels" data-ui="Cancel|取消"></button>
+    <button id="applyModels" data-ui="Apply|应用"></button>
+  </div>
+</dialog>
 </body>
 </html>

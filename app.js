@@ -298,6 +298,8 @@ let lang = 'both';
 let data, comparisons, rows, fields, state, view = 'specs', mode = 'center', limit = 30;
 let page=1, pageSize=100, allRows=false, collapsed=false, activeCategory='', mobile;
 let matches=[], modelGroups=[], oneMissing=[];
+let relaxationHistory=[];
+let basicResultCount=0;
 const expanded=new Set();
 const views = {};
 
@@ -605,7 +607,28 @@ function urbanReview(row,market,today) {
   }
   return review;
 }
+function overseas(o) {
+  return o.source==='evkx' || (o.market && o.market!=='AU');
+}
+function localVariant(row) {
+  if (!row.observations?.some(overseas)) return row;
+  return {...row,observations:row.observations.filter(o=>!overseas(o)),
+    reference_observations:[...(row.reference_observations||[]),...row.observations.filter(overseas)]};
+}
+let evidenceDay=urbanToday();
+function currentManufacturer(o,today=evidenceDay) {
+  const validDay=v=>/^\d{4}-\d\d-\d\d$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0,10)===v;
+  return o.status==='verified' && !!o.specs && o.market==='AU' && !overseas(o) &&
+    validDay(o.date) && validDay(o.valid_until) && o.date<=today && today<=o.valid_until;
+}
+function localFacts(row) {
+  const verified=(row.manufacturer_evidence||[]).filter(o=>currentManufacturer(o));
+  const local=localVariant(row).observations || [];
+  return verified.length ? local.concat(verified) : local;
+}
 function reviewCatalogue(catalogue,today=urbanToday()) {
+  evidenceDay=today;
+  catalogue.variants=catalogue.variants.map(localVariant).filter(v=>v.observations.length);
   const checks=new Map((catalogue.urban_checks || []).map(c=>[norm(c.make+'|'+c.model),c]));
   for (const v of catalogue.variants) {
     delete v.urbanReview;
@@ -747,6 +770,7 @@ function keyMembers(value) {
 
 function scopeOf(specs, field) {
   if (field === 'price_aud') return JSON.stringify([specs.price_basis, specs.price_location]);
+  if (field === 'minutes') return chargeScope(specs);
   if (['range_km', 'fuel_l_100km', 'energy_kwh_100km'].includes(field)) {
     return (specs.test_cycle || '').toUpperCase();
   }
@@ -762,6 +786,13 @@ const groups = [
   ['Exterior & access','外观与进出'], ['Seats & climate','座椅与空调'], ['Cabin technology','座舱与多媒体']
 ];
 const definitions = [
+  ['vehicle_warranty',1,'Vehicle warranty','整车保修'],
+  ['battery_warranty',1,'Battery warranty','电池保修'],
+  ['parking_brake',7,'Electronic parking brake','电子驻车制动'],
+  ['connected_camera',8,'Connected camera','联网摄像头'],
+  ['event_camera',8,'Event camera','事件记录摄像头'],
+  ['remote_climate',9,'Remote climate control','远程空调'],
+  ['mobile_key',9,'Mobile key (technology unspecified)','手机钥匙（技术未注明）'],
   ['engine_l',2,'Engine size (L)','发动机排量（升）',1],
   ['turbo',2,'Turbocharged','涡轮增压'],
   ['power_hp',2,'Power (hp)','功率（英制马力）',1],
@@ -861,7 +892,7 @@ const definitions = [
   ['profile_pct',7,'Tyre profile (%)','轮胎扁平比（%）',1],
   ['wheel_in',7,'Wheel size (in)','轮毂尺寸（英寸）',1],
   ['tpms',7,'Tyre pressure monitor','胎压监测'],
-  ['auto_hold',7,'Auto hold with EPB','电子驻车及自动驻车'],
+  ['auto_hold',7,'Auto hold','自动驻车'],
   ['abs',4,'ABS','防抱死制动'],
   ['esc',4,'Stability control','车身稳定控制'],
   ['child_lock',4,'Child locks','儿童锁'],
@@ -931,8 +962,13 @@ const definitions = [
   ['source',5,'Data source','数据来源'], ['sources',5,'Source count','参数来源数',1]
 ].map(([key,group,en,zh,number]) => ({key,group,en,zh,number:!!number}));
 const byKey = Object.fromEntries(definitions.map(f => [f.key, f]));
-// Keep the Chinese catalogue's condition IDs, section order and enabled
-// defaults. Prices here are whole Australian dollars, never drive-away estimates.
+const fixedKeys = new Set(['remote_start','phone_key','auto_lights','pressure_display','bev_heat_pump','rain_sensor']);
+const exclusions = {
+  exclude_make:{en:'Exclude makes',zh:'排除品牌',field:'make'},
+  exclude_rear:{en:'Exclude rear torsion beam',zh:'排除后悬架扭力梁',field:'rear_axle'}
+};
+Object.assign(byKey,exclusions);
+// Keep the shared IDs but use AU defaults and AUD list prices.
 const coreRules = [
   ['energy_type','powertrain',0,'choice',['BEV']],
   ['vehicle_length','length_mm',0,'range',['','5000'],false],
@@ -993,9 +1029,9 @@ function exceedsBudget(item, key, rule) {
     && item.values.ex_lct_aud?.some(n => n > Number(rule.max));
 }
 const conditionChecks = {
-  isCondition: (_, key, rule) => rule.core && coreByKey.has(key),
+  isCondition: (_, key, rule) => rule.core && (coreByKey.has(key) || Object.hasOwn(exclusions,key)),
   applicable,
-  valuesOf: (item, key) => item.values[key],
+  valuesOf: (item, key) => item.values[exclusions[key]?.field || key],
   allowMissing(item, key, rule) {
     if (exceedsBudget(item, key, rule)) return false;
     // A combustion-only powertrain cannot satisfy a positive EV range requirement.
@@ -1006,21 +1042,45 @@ const conditionChecks = {
     return true;
   },
   matches(item, key, rule, values) {
+    if (key==='exclude_rear') return !!values && values.every(v=>!/(?:torsion|twist)[ -]?beam|扭力梁/i.test(v));
+    if (key==='exclude_make') return !!values && values.every(v=>!rule.values.includes(v));
     if (values && rule.op === 'any') {
       return matchesCoreSelection(coreByKey.get(key), values, rule.values);
     }
     return !exceedsBudget(item, key, rule) && filterField(item, key, rule);
   }
 };
-function assess(item, rules) {
-  return CarsCore.assessConditions(item, rules, conditionChecks);
+const chargingKeys = new Set(['window','from_pct','to_pct','minutes','charger_kw','charger_v','added_km','charge']);
+const cycleKeys = new Set(['test_cycle','range_km','fuel_l_100km','energy_kwh_100km']);
+function chargeScope(s) {
+  return valid(s.from_pct) && valid(s.to_pct) ? s.from_pct+'–'+s.to_pct+'%' : s.window || '';
+}
+function pairedRules(rules) {
+  const active=rules.filter(([,r])=>r.op!=='missing' && r.op!=='excludes');
+  const charge=active.filter(([k])=>chargingKeys.has(k));
+  const cycle=active.filter(([k])=>cycleKeys.has(k));
+  return [charge,cycle.some(([k])=>k==='test_cycle') ? cycle : []].filter(g=>g.length>1);
+}
+function assess(item, rules, groups=pairedRules(rules)) {
+  if (!groups.length) return CarsCore.assessConditions(item,rules,conditionChecks);
+  // A measurement and its context must be attested together by one local source.
+  const remaining=new Map(rules);
+  for (const group of groups) {
+    const coherent=localFacts(item.row).some(({specs})=>group.every(([key,r])=>
+      valid(specs[key]) && filterField({values:{[key]:[specs[key]]}},key,r)));
+    if (!coherent) return null;
+    for (const [key] of group) remaining.delete(key);
+  }
+  const result=CarsCore.assessConditions(item,remaining,conditionChecks);
+  if (result) result.checked+=groups.flat().filter(([,r])=>r.core).length;
+  return result;
 }
 const options = {
   any:['Any selected','任选其一'], range:['Range','范围'], contains:['Contains','包含'],
   excludes:['Does not contain','不包含'], equals:['Equals','等于'], present:['Has value','有有效值'],
   missing:['Unknown','缺失值']
 };
-function entries(row, key, catalogue) {
+function entries(row, key, catalogue, observations=localFacts(row)) {
   if (key === 'make' || key === 'model') return [row[key]];
   if (row.fuels) {
     if (key === 'built') return Object.keys(row.years || {});
@@ -1039,8 +1099,8 @@ function entries(row, key, catalogue) {
     if (valid(review[key])) return Array.isArray(review[key]) ? review[key] : [review[key]];
     if (key!=='city_noa') return [];
   }
-  return uniq(row.observations.flatMap(({source, specs:s}) => {
-    if (key === 'source') return catalogue.sources[source].name;
+  if (key === 'source') return uniq(row.observations.map(o=>catalogue.sources[o.source].name));
+  return uniq(observations.flatMap(({specs:s}) => {
     if (key === 'msrp') return s.price_basis === 'msrp_excl_on_roads' ? s.price_aud : [];
     if (key === 'drive') return ['drive_away','drive_away_estimate'].includes(s.price_basis) ? s.price_aud : [];
     if (key === 'key_types') return keyMembers(s.key_types);
@@ -1051,21 +1111,23 @@ function entries(row, key, catalogue) {
   }).filter(valid));
 }
 function fieldCount(row) {
-  return CarsCore.countReportedFields(row.observations, {
+  return CarsCore.countReportedFields(localFacts(row), {
     fieldsOf: observation => observation.specs,
     isPresent: valid,
     keyOf: key => key.startsWith('da_') ? 'regional_price' : key
   });
 }
 function indexRow(row, catalogue, current=beijingMonth(), months) {
+  row=localVariant(row);
+  const observations=localFacts(row);
   const values = {}, search = [];
   for (const f of definitions) {
-    const items = entries(row, f.key, catalogue);
+    const items = entries(row, f.key, catalogue,observations);
     values[f.key] = items;
     for (const item of items) search.push(...words(f.key,item));
   }
   const onSale=!row.fuels && rowIsOnSale(row,current,catalogue,months);
-  return {row, values, onSale, search:norm(search.join(' '))};
+  return {row, values, onSale, audit:row.fuels ? null : auditFields(observations), search:norm(search.join(' '))};
 }
 function filterField(item, key, rule) {
   const values = item.values[key];
@@ -1073,7 +1135,7 @@ function filterField(item, key, rule) {
   if (rule.op === 'missing') return !values.length;
   if (rule.op === 'range') return CarsCore.withinBounds(values, rule.min, rule.max);
   if (rule.op === 'any') {
-    const raw = key === 'key_types' ? item.row.observations.map(o => o.specs.key_types) : [];
+    const raw = key === 'key_types' ? localFacts(item.row).map(o => o.specs.key_types) : [];
     return CarsCore.matchesEnum(rule.values, values, raw);
   }
   const terms = values.flatMap(v => words(key,v)).filter(valid).map(norm);
@@ -1094,8 +1156,18 @@ function subsetFleet(item, filters) {
   const {counts:fuels, partitions:built, total} = subset;
   return {...item, row:{...item.row,fuels,total},values:{...item.values,fuels:Object.keys(fuels),built,total:[total]}};
 }
+function sortValue(item,level) {
+  const values=item.values[level.field];
+  if (!level.priority?.length || values.length<2) return values[0];
+  const tags=values.map(v=>words(level.field,v).filter(valid).map(norm));
+  for (const t of level.priority) {
+    const i=tags.findIndex(labels=>labels.includes(t));
+    if (i>=0) return values[i];
+  }
+  return values[0];
+}
 const compareRows = CarsCore.compareByValue(
-  (item,level) => item.values[level.field][0],
+  sortValue,
   (x,y,level) => {
     const custom = level.priority;
     if (custom?.length) {
@@ -1121,8 +1193,9 @@ function* searchCandidates(source, config) {
 }
 function classifyRows(source, config) {
   const rules = Object.entries(config.filters);
+  const groups=pairedRules(rules);
   const {exact: filtered, review, gaps} = CarsCore.partitionMatches(
-    searchCandidates(source, config), item => assess(item, rules)
+    searchCandidates(source, config), item => assess(item, rules,groups)
   );
   const exact = CarsCore.sortRows(filtered,config.order,item => item.values.sources[0] || 0,compareRows,'sources');
   return {exact,review,gaps};
@@ -1136,11 +1209,52 @@ function basicConditions(filters) {
   const keep = Object.entries(filters).filter(([k,v])=>!v.core || basic.includes(k));
   return keep.length < Object.keys(filters).length ? Object.fromEntries(keep) : null;
 }
+function withoutKeys(filters,keys) {
+  return Object.fromEntries(Object.entries(filters).filter(([k])=>!keys.includes(k)));
+}
+function relaxFilters(keys) {
+  relaxationHistory.push(state.filters);
+  state.filters=withoutKeys(state.filters,keys);
+  startOver();
+  redraw();
+}
+function explainFilters(source,config) {
+  const rules=Object.entries(config.filters);
+  const groups=pairedRules(rules);
+  const details=rules.map(([key,rule])=>({key,rule,failed:0,missing:0,gain:0}));
+  const near=[];
+  let total=0;
+  for (const item of searchCandidates(source,config)) {
+    total++;
+    const failed=[],missing=[];
+    for (const d of details) {
+      const result=CarsCore.assessConditions(item,[[d.key,d.rule]],conditionChecks);
+      if (!result) { d.failed++; failed.push(d.key); }
+      else if (result.pending.length) { d.missing++; missing.push(d.key); }
+    }
+    // A scoped measurement can match even when the unscoped range would not.
+    const scoped=groups.length && assess(item,rules,groups);
+    if (scoped && !scoped.pending.length) continue;
+    const deficits=[...failed,...missing];
+    if (!groups.length && !deficits.length) continue;
+    if (groups.length) {
+      for (const d of details) {
+        const result=assess(item,rules.filter(([k])=>k!==d.key));
+        if (result && !result.pending.length) d.gain++;
+      }
+    } else if (deficits.length===1) details.find(d=>d.key===deficits[0]).gain++;
+    if (deficits.length>0 && deficits.length<rules.length) near.push({item,failed,missing});
+  }
+  details.sort((a,b)=>b.gain-a.gain || (b.missing+b.failed)-(a.missing+a.failed));
+  near.sort((a,b)=>a.missing.length+a.failed.length-b.missing.length-b.failed.length || a.failed.length-b.failed.length);
+  return {total,details,near:near.slice(0,5)};
+}
 // Match the public crawl_cars page hierarchy, retaining AU field names and units.
 const hierarchy = [
   ['Basic information','基本信息',[
     ['Vehicle identity','车型身份','trim make model model_year grade body seats coverage count source sources'],
-    ['Pricing','价格与销售','msrp drive price_basis price_location ex_lct_aud service_5yr_aud da_nsw da_vic da_qld da_wa da_sa da_tas da_act da_nt']]],
+    ['Pricing','价格与销售','msrp drive price_basis price_location ex_lct_aud service_5yr_aud da_nsw da_vic da_qld da_wa da_sa da_tas da_act da_nt'],
+    ['Warranty','保修条件','vehicle_warranty battery_warranty']]],
   ['Powertrain','动力参数',[
     ['Acceleration','加速性能','accel_s'],['Range','续航里程','range_km test_cycle'],
     ['Top speed','最高车速','top_kmh'],['Energy type','动力与能源','powertrain'],
@@ -1151,10 +1265,10 @@ const hierarchy = [
   ['Driver assistance','辅助/操控',[
     ['Intelligent driving','智能驾驶','city_noa noa_status noa_system noa_monthly noa_sources noa_ai adaptive_cruise lane_keep lane_follow blind_assist blind_detect speed_assist fatigue_alert cabin_camera'],
     ['Safety & braking','安全与制动辅助','sentry pressure_display tpms pedestrian_aeb aeb abs esc multi_brake rear_cross reverse_brake exit_warning child_lock isofix front_airbags side_airbags curtain centre_airbag knee_airbag'],
-    ['Parking','泊车辅助','parking_sensors side_sensors around_camera blind_camera rear_camera remote_park'],
+    ['Parking','泊车辅助','parking_sensors side_sensors around_camera blind_camera rear_camera remote_park connected_camera event_camera'],
     ['Crash testing','碰撞测试','rating stars rating_year van_score safety']]],
   ['Exterior & security','外部/防盗',[
-    ['Remote access','远程 / 钥匙','remote_start app_control phone_key smart_key remote_lock keyless_entry key_types'],
+    ['Remote access','远程 / 钥匙','remote_start remote_climate app_control phone_key mobile_key smart_key remote_lock keyless_entry key_types'],
     ['Body & equipment','车身与外部配置','length_mm height_mm kerb_kg drag_cd width_mm wheelbase_mm clearance_mm tare_kg max_kerb_kg reported_mass_kg gvm_kg braked_kg unbraked_kg powered_boot sliding_doors sunroof roof_glass']]],
   ['Seats','座椅',[
     ['Seat memory','座椅记忆','driver_memory'],['Seats & space','座椅与空间','flat_front driver_electric passenger_electric power_seat heated_seats ventilated_seats massage_seats heated_front heated_rear cooled_front boot_l boot_five_l boot_folded_l']]],
@@ -1162,7 +1276,7 @@ const hierarchy = [
   ['Glass & mirrors','玻璃/视镜',[
     ['Mirrors','后视镜','mirror_memory heated_mirror'],['Wipers','雨刷','rain_sensor'],['Glazing','车窗','privacy_glass sun_blinds']]],
   ['Chassis','底盘与操控',[
-    ['Driving & braking','行驶与制动','drivetrain rear_steer turn_radius_m transmission front_axle rear_axle front_disc rear_disc tow_hitch auto_hold'],
+    ['Driving & braking','行驶与制动','drivetrain rear_steer turn_radius_m transmission front_axle rear_axle front_disc rear_disc tow_hitch parking_brake auto_hold'],
     ['Wheels & tyres','车轮与轮胎','tyre_mm profile_pct wheel_in']]],
   ['Interior & comfort','内饰与舒适',[
     ['Climate control','空调与空气','bev_heat_pump dual_climate rear_climate rear_vents heated_wheel'],
@@ -1210,7 +1324,7 @@ function keepListingMonth(row, current, months=launchMonths(row)) {
   return Number(row.model_year)>=Math.floor(current/12)-2;
 }
 function shortRangeBev(row) {
-  const specs=row.observations.map(o=>o.specs);
+  const specs=localFacts(row).map(o=>o.specs);
   const fuels=uniq(specs.map(s=>s.powertrain).filter(valid));
   if (fuels.length!==1 || fuels[0]!=='BEV') return false;
   const ranges=specs.flatMap(s=>[s.range_km,s.range_wltp_km,s.range_adr_km])
@@ -1249,7 +1363,9 @@ function rowIsOnSale(row, current, catalogue, months=launchMonths(row)) {
 }
 function saleInventory(catalogue,current) {
   const result=[];
-  for (const row of catalogue.variants) {
+  for (const original of catalogue.variants) {
+    const row=localVariant(original);
+    if (!row.observations.length) continue;
     const months=launchMonths(row);
     if (!keepListingMonth(row,current,months) || shortRangeBev(row)) continue;
     result.push(indexRow(row,catalogue,current,months));
@@ -1301,17 +1417,32 @@ function startOver() {
   page = 1;
 }
 function resetView() {
+  relaxationHistory=[];
   state = views[view].config = structuredClone(views[view].initial);
   startOver();
   redraw();
 }
 function clearFilters() {
+  relaxationHistory=[];
   state.q = '';
   state.filters = {};
   startOver();
   redraw();
 }
+function commonFilters(current,defaults={}) {
+  const pinned=k=>fixedKeys.has(k) || Object.hasOwn(exclusions,k);
+  return Object.fromEntries([...Object.entries(defaults).filter(([k])=>!pinned(k)),
+    ...Object.entries(current).filter(([k,r])=>pinned(k) && r.core)]);
+}
+function setCommon(reset) {
+  relaxationHistory=[];
+  state.q='';
+  state.filters=commonFilters(state.filters,reset ? views[view].initial.filters : {});
+  startOver();
+  redraw();
+}
 function update(key,rule) {
+  relaxationHistory=[];
   if (rule) state.filters[key] = rule;
   else delete state.filters[key];
   startOver();
@@ -1320,6 +1451,8 @@ function update(key,rule) {
 function filterText(key,rule,i) {
   const f = byKey[key];
   const name = i ? f.zh : f.en;
+  if (key==='exclude_rear') return name;
+  if (key==='exclude_make') return name+' '+rule.values.map(v=>words('make',v)[i]||v).join(' / ');
   if (rule.op === 'any') {
     if (rule.core && coreByKey.get(key)?.kind === 'feature') return name;
     return name+' '+rule.values.map(v => words(key,v)[i] || words(key,v)[0]).join(' / ');
@@ -1332,7 +1465,7 @@ function filterText(key,rule,i) {
 }
 function tag(key,rule) {
   const pair = [0,1].map(i => filterText(key,rule,i));
-  const b = button(...pair,() => {delete state.filters[key];startOver();redraw();});
+  const b = button(...pair,() => {relaxFilters([key]);});
   b.title = plain('Remove filter','移除条件');
   return b;
 }
@@ -1384,7 +1517,25 @@ function conditionItem(key) {
 function renderCenterFilters() {
   const container = $('#centerConditionList');
   container.replaceChildren();
-  const cats = conditionOptions();
+  const fixed=$('#coreConditionList');
+  $('#coreConditionSection').hidden=view==='fleet';
+  $('#modelPicker').hidden=$('#sideModelPicker').hidden=view==='fleet';
+  if (view==='fleet') ui('commonHeading','Registration filters','登记筛选');
+  fixed.replaceChildren();
+  if (view!=='fleet') {
+    fixed.append(...Array.from(fixedKeys,conditionItem));
+    const rear=element('label'), toggle=element('input');
+    toggle.type='checkbox';toggle.dataset.condition='exclude_rear';
+    toggle.onchange=()=>update('exclude_rear',toggle.checked ? {core:true,op:'any',values:['Torsion beam']} : null);
+    rear.append(toggle,bi('span',exclusions.exclude_rear.en,exclusions.exclude_rear.zh));
+    const make=action('text-button',exclusions.exclude_make.en,exclusions.exclude_make.zh,()=>
+      openChoices({...byKey.make,en:exclusions.exclude_make.en,zh:exclusions.exclude_make.zh},
+        make,state.filters.exclude_make?.values||[],values=>update('exclude_make',values.length?{core:true,op:'any',values}:null)));
+    fixed.append(rear,make);
+  }
+  const cats = conditionOptions().map(([id,en,zh,parts])=>[id,en,zh,
+    parts.map(([sub,e,z,keys])=>[sub,e,z,keys.filter(k=>!fixedKeys.has(k))]).filter(p=>p[3].length)
+  ]).filter(c=>c[3].length);
   const compact = mobile.matches;
   let pane = container;
   if (!cats.some(([id])=>id===activeCategory)) activeCategory = cats[0][0];
@@ -1449,7 +1600,8 @@ function syncConditions() {
   $('#activeFilters').replaceChildren(...advanced.map(([key,r])=>tag(key,r)));
   $('#clearFieldFilters').hidden = !advanced.length;
   const n = chosen.filter(([,r])=>r.core).length;
-  ui('coreNote',view==='fleet'?'BITRE':n+' / 24 active',view==='fleet'?'登记统计':'已启用 '+n+' / 24 项');
+  const total=coreRules.length+Object.keys(exclusions).length;
+  ui('coreNote',n+' / '+total+' active · standard equipment unless specified','全部已启用 '+n+' / '+total+' 项，未注明时要求标配');
   segment($('#saleScopeOnSale'),state.saleScope==='onSale');
   segment($('#saleScopeAll'),state.saleScope==='all');
 }
@@ -1637,7 +1789,7 @@ function showCards() {
   $('#loadMoreCards').hidden = modelGroups.length<=limit;
 }
 function hasReportedPrice(row) {
-  return row.observations?.some(o => valid(o.specs.price_aud));
+  return localFacts(row).some(o => valid(o.specs.price_aud));
 }
 function columnKeys(items,config) {
   return CarsCore.populatedFields(config.columns,items,(item,key) =>
@@ -1652,12 +1804,12 @@ function sortLevels() {
   const free = fields.filter(f=>!state.order.some(l=>l.field===f.key));
   state.order.forEach((level,i)=>{
     const line = part('div','sort-level');
-    const priority = element('input');
+    const priority = element('textarea');
+    priority.rows=1;
     priority.value = (level.priority||[]).join(', ');
-    priority.placeholder = plain('Comma-separated priority','优先顺序，逗号分隔');
+    priority.placeholder = plain('Priority values','优先值');
     priority.setAttribute('aria-label',priority.placeholder);
-    priority.hidden = byKey[level.field].number;
-    priority.oninput = () => { level.priority = priority.value.split(/[,，]/).map(norm).filter(Boolean); page=1;render(); };
+    priority.oninput = () => { level.priority = uniq(priority.value.split(/[,，\r\n]/).map(norm).filter(Boolean)); page=1;render(); };
     line.append(element('b',String(i+1)),
       menu(fields.filter(f=>free.includes(f)||f.key===level.field).map(f=>[f.key,f.en,f.zh]),level.field,
         ['Sort field','排序字段'],k=>{level.field=k;level.priority=[];page=1;sortLevels();render();}),
@@ -1698,6 +1850,65 @@ function compactClass(key) {
   return key==='trim' ? 'sku' : key==='make' ? 'col-compact-brand' : key==='model' ? 'col-compact-series'
     : byKey[key].number ? 'col-compact-range' : '';
 }
+let tableEpoch=0;
+function gridBounds(a,b) {
+  return {top:Math.min(a.row,b.row),bottom:Math.max(a.row,b.row),left:Math.min(a.col,b.col),right:Math.max(a.col,b.col)};
+}
+function gridText(text) {
+  const value=/^[\s]*[=+@-]/.test(text) ? "'"+text : text;
+  return /[\t\r\n"]/.test(value) ? '"'+value.replaceAll('"','""')+'"' : value;
+}
+function bindCellSelection() {
+  const body=$('#tableBody');
+  let start=null,box=null,previous;
+  const cellAt=e=>{
+    const td=e.target.closest?.('td');
+    return td?.parentNode.parentNode===body ? {row:td.parentNode.sectionRowIndex,col:td.cellIndex} : null;
+  };
+  const reset=()=>{
+    start=box=null;
+    body.classList.remove('selecting-cells');
+    for (const td of body.querySelectorAll('.cell-selected')) td.classList.remove('cell-selected');
+  };
+  document.addEventListener('mousedown',e=>{
+    reset();
+    if (e.button===0 && !e.target.closest?.('input,button,a,summary,label')) start=cellAt(e);
+  });
+  body.addEventListener('mousemove',e=>{
+    if (!start) return;
+    const end=cellAt(e);
+    if (!end || (!box && end.row===start.row && end.col===start.col)) return;
+    if (box && previous.row===end.row && previous.col===end.col) return;
+    e.preventDefault();
+    window.getSelection()?.removeAllRanges();
+    body.classList.add('selecting-cells');
+    for (const td of body.querySelectorAll('.cell-selected')) td.classList.remove('cell-selected');
+    box=gridBounds(start,end);previous=end;
+    for (let i=box.top;i<=box.bottom;i++) for (let j=box.left;j<=box.right;j++) {
+      body.rows[i].cells[j].classList.add('cell-selected');
+    }
+  });
+  document.addEventListener('mouseup',()=>{start=null;body.classList.remove('selecting-cells');});
+  window.addEventListener('blur',reset);
+  document.addEventListener('keydown',e=>{if (e.key==='Escape'||e.key==='Tab') reset();});
+  document.addEventListener('copy',e=>{
+    if (!box || !e.clipboardData || e.defaultPrevented || document.activeElement?.matches('input,textarea,[contenteditable]') ||
+        !window.getSelection()?.isCollapsed) return;
+    const lines=[];
+    for (let i=box.top;i<=box.bottom;i++) {
+      const line=[];
+      for (let j=box.left;j<=box.right;j++) {
+        const cell=body.rows[i].cells[j];
+        line.push(gridText(cell.querySelector('.variant-link')?.innerText || cell.innerText));
+      }
+      lines.push(line.join('\t'));
+    }
+    e.clipboardData.setData('text/plain',lines.join('\r\n'));
+    e.preventDefault();
+  });
+  return reset;
+}
+let clearCells;
 function renderTable(columns) {
   const wrap = $('#tableWrap');
   const head = $('#tableHead');
@@ -1745,7 +1956,9 @@ function renderTable(columns) {
   page=Math.min(pages,Math.max(1,page));
   const start = (page-1)*per;
   const slice = matches.slice(start,start+per);
-  $('#tableBody').replaceChildren(...slice.map(item=>{
+  const body=$('#tableBody'),epoch=tableEpoch;
+  body.replaceChildren();
+  const buildRow=item=>{
     const tr=element('tr');
     for(const f of columns){
       const td=tableValue(item,f.key);
@@ -1754,19 +1967,76 @@ function renderTable(columns) {
       tr.append(td);
     }
     return tr;
-  }));
+  };
+  let offset=0;
+  const size=Math.max(1,Math.min(100,Math.floor(1500/Math.max(1,columns.length))));
+  function appendBatch() {
+    if (epoch!==tableEpoch) return;
+    const end=Math.min(offset+size,slice.length);
+    body.append(...slice.slice(offset,end).map(buildRow));
+    offset=end;
+    ui('tableRenderStatus',offset+' / '+matches.length+' rows','已显示 '+offset+' / '+matches.length+' 条');
+    body.setAttribute('aria-busy',String(offset<slice.length));
+    if (offset<slice.length) requestAnimationFrame(appendBatch);
+  }
+  appendBatch();
   $('#carTable').hidden = !matches.length;
   $('#emptyState').hidden = !!matches.length;
-  $('#pager').hidden = allRows || !matches.length;
+  $('#pager').hidden = allRows || pages<=1;
   $('#prevPage').disabled=page<=1;
   $('#nextPage').disabled=page>=pages;
   $('#pageJump').value=page;
   $('#pageJump').max=pages;
   ui('pageInfo','Page '+page+' / '+pages,'第 '+page+' / '+pages+' 页');
-  ui('tableRenderStatus',slice.length+' / '+matches.length+' rows','已显示 '+slice.length+' / '+matches.length+' 条');
   if (focusKey) head.querySelector('[data-bound="'+focusKey+'"]')?.focus({preventScroll:true});
   wrap.scrollLeft=prevX;
   measureHead();
+}
+function openModels() {
+  const dlg=$('#modelDialog'),container=$('#modelChoices');
+  container.replaceChildren();
+  const changes=[];
+  for (const key of ['make','model','model_year']) {
+    const f=byKey[key];
+    if (!f.choices.length) continue;
+    const column=element('section'),search=element('input'),list=part('div','enum-list');
+    const old=state.filters[key];
+    const chosen=new Set(old?.values||[]);
+    search.type='search';
+    search.placeholder=plain(f.en,f.zh);
+    search.setAttribute('aria-label',search.placeholder);
+    const snapshot=[...chosen];
+    for (const v of uniq([...f.choices,...snapshot])) {
+      const row=element('label'),cb=element('input');
+      cb.type='checkbox';
+      cb.checked=chosen.has(v);
+      cb.onchange=()=>{if (cb.checked) chosen.add(v); else chosen.delete(v);};
+      row.append(cb,bi('span',...words(key,v)));
+      row.term=norm(words(key,v).join(' '));
+      list.append(row);
+    }
+    search.oninput=()=>{for (const row of list.children) row.hidden=!row.term.includes(norm(search.value));};
+    column.append(bi('h3',f.en,f.zh),search,list);
+    if (old && old.op!=='any') column.append(bi('small',filterText(key,old,0),filterText(key,old,1)));
+    container.append(column);
+    changes.push({key,chosen,old});
+  }
+  let cleared=false;
+  $('#clearModels').onclick=()=>{
+    cleared=true;
+    for (const {chosen} of changes) chosen.clear();
+    for (const cb of container.querySelectorAll('input[type=checkbox]')) cb.checked=false;
+  };
+  $('#cancelModels').onclick=()=>dlg.close();
+  $('#applyModels').onclick=()=>{
+    for (const {key,chosen,old} of changes) {
+      if (chosen.size) state.filters[key]={op:'any',values:[...chosen]};
+      else if (cleared || old?.op==='any') delete state.filters[key];
+    }
+    relaxationHistory=[];
+    dlg.close();startOver();redraw();
+  };
+  dlg.showModal();
 }
 function openChoices(f,anchor,current,apply) {
   const panel = $('#enumPopup');
@@ -1931,9 +2201,157 @@ function historyList() {
     list.append(line);
   });
 }
+function snapshotFilters() {
+  return {...state,presentation:{mode,pageSize,allRows,collapsed,page}};
+}
+const historyFormat='AU-Cars-history/1';
+const historyLimit=4*1024*1024;
+let openedHistory=null;
+function validateSnapshot(config) {
+  if (!config || !Array.isArray(config.columns) || !Array.isArray(config.order) || typeof config.q!=='string' ||
+      !config.filters || typeof config.filters!=='object' || Array.isArray(config.filters)) throw new Error();
+  for (const [k,r] of Object.entries(config.filters)) {
+    if (!Object.hasOwn(byKey,k) || !Object.hasOwn(options,r.op)) throw new Error();
+    if (Object.hasOwn(exclusions,k) && (!r.core || r.op!=='any' || !r.values?.length)) throw new Error();
+    if (r.op==='any' && (!Array.isArray(r.values) || !r.values.every(v=>['string','number'].includes(typeof v)))) throw new Error();
+    if (r.op==='range' && ![r.min,r.max].every(v=>typeof v==='string' && Number.isFinite(Number(v)))) throw new Error();
+    if (['contains','excludes','equals'].includes(r.op) && typeof r.value!=='string') throw new Error();
+  }
+  if (!config.columns.every(k=>typeof k==='string') || !config.order.every(l=>l && typeof l.field==='string' &&
+    ['asc','desc'].includes(l.dir) && (!l.priority || Array.isArray(l.priority) && l.priority.every(t=>typeof t==='string')))) throw new Error();
+}
+function readHistoryText(text,dataset) {
+  if (text.length>historyLimit) throw new Error();
+  const doc=JSON.parse(text);
+  if (doc.format!==historyFormat || doc.dataset!==dataset || !Array.isArray(doc.items) ||
+      Object.keys(doc).some(k=>!['format','dataset','items'].includes(k))) throw new Error();
+  for (const item of doc.items) {
+    if (typeof item?.name!=='string' || !item.name.trim() || Object.keys(item).some(k=>!['name','config'].includes(k))) throw new Error();
+    validateSnapshot(item.config);
+  }
+  return doc.items;
+}
+function historyText(items,dataset) {
+  const text=JSON.stringify({format:historyFormat,dataset,items});
+  if (new TextEncoder().encode(text).byteLength>historyLimit) throw new Error();
+  readHistoryText(text,dataset);
+  return text;
+}
+function combineHistory(local,incoming) {
+  const key=item=>JSON.stringify([item.name,item.config]);
+  const result=[...local], seen=new Set(local.map(key));
+  for (const item of incoming) {
+    const id=key(item);
+    if (!seen.has(id)) {result.push(item);seen.add(id);}
+  }
+  return result;
+}
+async function readHistoryFile(file) {
+  if (!file || file.size>historyLimit || !/\.json$/i.test(file.name)) throw new Error();
+  return new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
+}
+async function writeMergedHistory(opened,local) {
+  const {handle,baseline,dataset}=opened;
+  const merged=combineHistory(readHistoryText(baseline,dataset),local);
+  const text=historyText(merged,dataset);
+  const unchanged=async()=>dataset===view && await readHistoryFile(await handle.getFile())===baseline;
+  if (!await unchanged()) throw new Error();
+  // Exclusive locks the writer, not the file's existence. A second open stream
+  // must not replace a concurrently edited history with a stale copy.
+  // https://developer.mozilla.org/en-US/docs/Web/API/FileSystemFileHandle/createWritable#mode
+  let writer;
+  try {
+    writer=await handle.createWritable({mode:'exclusive'});
+    if (!await unchanged()) throw new Error();
+    await writer.write(text);
+    if (!await unchanged()) throw new Error();
+    await writer.close();
+  } catch (error) {
+    if (writer) await writer.abort().catch(()=>{});
+    throw error;
+  }
+  if (await readHistoryFile(await handle.getFile())!==text) throw new Error();
+  opened.baseline=text;
+  return merged.length;
+}
+function detachHistory() {
+  openedHistory=null;
+  $('#writeHistory').hidden=true;
+  $('#fileStatus').textContent='';
+}
+function bindHistoryFiles() {
+  const input=$('#historyFile');
+  const fail=()=>ui('fileStatus','Check your AU history file, dataset, permissions and available storage (4 MiB maximum).',
+    '请检查澳洲站历史文件、数据集、存储空间及权限，文件上限为 4 MiB。');
+  $('#exportHistory').onclick=()=>{
+    try {
+      const list=savedItems();
+      if (!list.length) {ui('fileStatus','Save a search first.','请先保存筛选。');return;}
+      const a=element('a');
+      a.download='aucars-'+view+'-history.json';
+      a.href=URL.createObjectURL(new Blob([historyText(list,view)],{type:'application/json'}));
+      document.body.append(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+      ui('fileStatus','Open the exported file to merge future changes.','下次打开导出的文件即可合并新增记录。');
+    } catch {fail();}
+  };
+  async function load(file,handle,dataset) {
+    const baseline=await readHistoryFile(file);
+    if (dataset!==view) return;
+    const incoming=readHistoryText(baseline,dataset);
+    const local=savedItems(),merged=combineHistory(local,incoming);
+    const n=merged.length-local.length;
+    if (!window.confirm(plain('Merge '+file.name+'? Add '+n+' saved searches, keep '+local.length+' local.',
+      '合并 '+file.name+'？将新增 '+n+' 条，并保留本地 '+local.length+' 条。'))) return;
+    if (n && !storeLocal(historyKey(),merged)) throw new Error();
+    historyList();
+    if (handle?.createWritable) {
+      openedHistory={handle,baseline,dataset};
+      $('#writeHistory').hidden=false;
+    }
+    ui('fileStatus',file.name+' · '+n+' added locally. File unchanged.',file.name+' · 本地新增 '+n+' 条，文件未修改。');
+  }
+  $('#importHistory').onclick=async()=>{
+    detachHistory();
+    const dataset=view;
+    if (window.showOpenFilePicker) {
+      try {
+        const [handle]=await window.showOpenFilePicker({types:[{description:'AU Cars JSON',accept:{'application/json':['.json']}}]});
+        await load(await handle.getFile(),handle,dataset);
+        return;
+      } catch (e) {
+        if (e.name==='AbortError') return;
+        if (e.name!=='SecurityError') {fail();return;}
+      }
+    }
+    input.value='';
+    input.onchange=()=>load(input.files[0],null,dataset).catch(fail);
+    input.click();
+  };
+  $('#writeHistory').onclick=async()=>{
+    const file=openedHistory;
+    if (!file || file.dataset!==view || !window.confirm(plain('Merge this browser’s saved searches into '+file.handle.name+'? Existing entries will be retained.',
+      '将当前浏览器的筛选历史合并到 '+file.handle.name+'？文件中的已有记录会保留。'))) return;
+    $('#writeHistory').disabled=true;
+    try {
+      const n=await writeMergedHistory(file,savedItems());
+      if (openedHistory===file) ui('fileStatus','Verified '+n+' saved searches in '+file.handle.name,file.handle.name+' · 已回读核对 '+n+' 条。');
+    } catch (error) {
+      if (openedHistory===file) {
+        detachHistory();
+        if (error.name==='NoModificationAllowedError')
+          ui('fileStatus','Close other writers and reopen this history file.','文件正被占用，请结束其他写入后重新打开。');
+        else if (error.name==='NotAllowedError')
+          ui('fileStatus','No write access. Export a new history file.','没有写入权限，请另存历史文件。');
+        else ui('fileStatus','File changed or write could not be verified. Reopen it to merge.',
+            '文件已变化或未能核对写入结果，请重新打开并合并。');
+      }
+    } finally {$('#writeHistory').disabled=false;}
+  };
+}
 function saveCurrent() {
   const name=$('#historyName').value.trim() || (state.q.trim()+' '+new Date().toLocaleString()).trim();
-  const saved=[{name,config:state},...savedItems()];
+  const saved=[{name,config:snapshotFilters()},...savedItems()];
   if (!storeLocal(historyKey(),saved)) {
     ui('historyStatus','Browser storage unavailable','浏览器存储不可用');
     return;
@@ -1947,14 +2365,8 @@ function saveCurrent() {
 function restore(input) {
   try {
     const config = structuredClone(input);
-    if (!Array.isArray(config.columns) || !Array.isArray(config.order) || typeof config.q!=='string' ||
-      !config.filters || typeof config.filters!=='object' || Array.isArray(config.filters)) throw new Error();
+    validateSnapshot(config);
     config.saleScope=view==='fleet' ? null : config.saleScope==='all' ? 'all' : 'onSale';
-    for (const [k,r] of Object.entries(config.filters)) {
-      if (!Object.hasOwn(byKey,k) || !Object.hasOwn(options,r.op)) throw new Error();
-      if (r.op==='any' && (!Array.isArray(r.values) || !r.values.every(v=>['string','number'].includes(typeof v)))) throw new Error();
-      if (r.op==='range' && ![r.min,r.max].every(v=>typeof v==='string' && Number.isFinite(Number(v)))) throw new Error();
-    }
     const allowed = k => fields.some(f=>f.key===k);
     // Legacy saved AU searches had one combined column with mixed price bases.
     config.columns = uniq([...fields.filter(f=>lockedColumn(f.key)).map(f=>f.key),
@@ -1962,8 +2374,20 @@ function restore(input) {
     config.order = config.order.filter(l=>allowed(l.field) && ['asc','desc'].includes(l.dir)
       && (!l.priority || Array.isArray(l.priority) && l.priority.every(t=>typeof t==='string')));
     if (!cardOptions().some(([k])=>k===config.cardOrder)) config.cardOrder='default';
+    const p=config.presentation;
+    delete config.presentation;
+    relaxationHistory=[];
     state=views[view].config=config;
-    startOver();redraw();
+    startOver();
+    if (p && ['center','table'].includes(p.mode)) {
+      mode=p.mode;
+      allRows=p.allRows===true;
+      collapsed=p.collapsed===true;
+      if (Number.isSafeInteger(p.pageSize) && p.pageSize>0) pageSize=p.pageSize;
+      if (Number.isSafeInteger(p.page) && p.page>0) page=p.page;
+      $('#pageSize').value=pageSize;
+    }
+    redraw();
     ui('historyStatus','Loaded','已载入');
   } catch {
     ui('historyStatus','Invalid search or dataset','同步码或数据集不匹配');
@@ -1971,7 +2395,7 @@ function restore(input) {
 }
 async function copyCode() {
   const input=$('#historySyncId');
-  const bytes=new TextEncoder().encode(JSON.stringify({view,config:state}));
+  const bytes=new TextEncoder().encode(JSON.stringify({view,config:snapshotFilters()}));
   input.value='AU1.'+btoa(Array.from(bytes,b=>String.fromCharCode(b)).join(''));
   try {
     await navigator.clipboard.writeText(input.value);
@@ -2019,13 +2443,22 @@ function downloadFile(type,which) {
   document.body.append(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
+function publicLink(value) {
+  if (typeof value!=='string' || !/^https:\/\/[^/]/i.test(value)) return '';
+  try {
+    const url=new URL(value);
+    return url.protocol==='https:' && !url.username && !url.password ? url.href : '';
+  } catch {return '';}
+}
 function linkFor(name,url) {
-  const node = bi('a',...words('source',name));
-  node.href = url;
+  const href=publicLink(url);
+  const node = bi(href ? 'a' : 'span',...words('source',name));
+  if (href) node.href=href;
   return node;
 }
 function report(specs, key) {
   const value = specs[key];
+  if (key==='minutes' && chargeScope(specs)) return [chargeScope(specs)+' · '+value+' min',chargeScope(specs)+' · '+value+' 分钟'];
   if (key.startsWith('da_') || key==='ex_lct_aud' || key==='service_5yr_aud') return [aud.format(value)];
   if (key === 'price_aud') {
     const [en,zh] = words('price_basis',specs.price_basis);
@@ -2038,11 +2471,8 @@ function report(specs, key) {
   return words(key,value);
 }
 function evidence(catalogue, obs) {
-  const source = catalogue.sources[obs.source];
-  if (typeof obs.url === 'string' && obs.url.startsWith('https://')) {
-    return {name:source.name, url:obs.url};
-  }
-  return source;
+  const source = catalogue.sources?.[obs.source];
+  return {name:source?.name || obs.name || obs.source, url:publicLink(obs.url) || publicLink(source?.url)};
 }
 function supplier(obs,field) {
   const url=obs.references?.[obs.ref_index?.[field]];
@@ -2052,9 +2482,45 @@ function supplier(obs,field) {
   return null;
 }
 function priceWarning(row) {
-  const specs=row.observations.map(o=>o.specs);
+  const specs=localFacts(row).map(o=>o.specs);
   const prices=specs.filter(s=>s.price_basis==='msrp_excl_on_roads').map(s=>s.price_aud).filter(valid);
   return uniq(prices).length>1 || specs.some(s=>valid(s.ex_lct_aud) && prices.some(v=>v<s.ex_lct_aud));
+}
+function fieldVerdict(facts,field) {
+  if (facts.length<2) return '';
+  const identity=o=>field==='key_types' ? CarsCore.enumSetKey(keyMembers(o.specs[field])) : o.specs[field];
+  const {byScope}=CarsCore.groupEvidence(facts,identity,o=>scopeOf(o.specs,field));
+  if (CarsCore.hasConflict(byScope)) {
+    const unknownScope=byScope.get('')?.size>1;
+    return unknownScope ? 'pending' : 'conflict';
+  }
+  if (byScope.size>1) return 'pending';
+  if (byScope.has('')) return 'pending';
+  return new Set(facts.map(o=>o.source||o.url)).size>1 ? 'agreed' : '';
+}
+function auditFields(observations) {
+  const verdicts={};
+  if (observations.length<2) return verdicts;
+  const reports=new Map();
+  for (const o of observations) for (const k of Object.keys(o.specs)) {
+    if ((Object.hasOwn(byKey,k)||k==='price_aud') && valid(o.specs[k]) && !['test_cycle','price_basis','price_location','from_pct','to_pct','window'].includes(k)) {
+      if (!reports.has(k)) reports.set(k,[]);
+      reports.get(k).push(o);
+    }
+  }
+  for (const [k,facts] of reports) {
+    const result=fieldVerdict(facts,k);
+    if (result) verdicts[k]=result;
+  }
+  return verdicts;
+}
+const verdictLabels={
+  conflict:['Sources disagree','同口径冲突'],
+  pending:['Check scope or test conditions','待核对口径或工况'],
+  agreed:['Sources agree','多源一致']
+};
+function badgeFor(verdict) {
+  return part('strong',verdict,...verdictLabels[verdict]);
 }
 function specCell(catalogue, variant, field) {
   const cell = element('td'), list = element('ul');
@@ -2064,14 +2530,9 @@ function specCell(catalogue, variant, field) {
     else if (field==='noa_status') cell.append(urbanLinks(variant.urbanReview));
     return cell;
   }
-  const facts = variant.observations.filter(obs => valid(obs.specs[field]));
-  const {byScope} = CarsCore.groupEvidence(facts,obs => field === 'key_types'
-    ? CarsCore.enumSetKey(keyMembers(obs.specs[field])) : obs.specs[field],obs => scopeOf(obs.specs,field));
-  if (CarsCore.hasConflict(byScope)) {
-    const warning = bi('strong','Sources disagree','来源有分歧');
-    warning.className = 'conflict';
-    cell.append(warning);
-  }
+  const facts = localFacts(variant).filter(obs => valid(obs.specs[field]));
+  const verdict=fieldVerdict(facts,field);
+  if (verdict && verdict!=='agreed') cell.append(badgeFor(verdict));
   for (const obs of facts) {
     const [en,zh] = report(obs.specs,field);
     const {name,url} = evidence(catalogue,obs);
@@ -2097,19 +2558,41 @@ function detailGroups() {
     return [groups[index], items];
   });
 }
+function unverifiedNote(values) {
+  const note=part('details','reference-only');
+  note.append(bi('summary','Unverified source values · excluded from filters','来源推断待核 · 不参与筛选'));
+  for (const [k,v] of Object.entries(values)) {
+    note.append(bi('p',(byKey[k]?.en||k)+' · '+v,(byKey[k]?.zh||k)+' · '+(words(k,v)[1]||v)));
+  }
+  return note;
+}
 function openSheet(variant) {
   const box = $('#sheet-body');
   label($('#sheet-title'),...names(variant));
   label($('#close-sheet'),'Close','关闭');
   box.replaceChildren();
   if (variant.urbanReview) box.append(urbanPanel(variant.urbanReview));
-  for (const obs of variant.observations) {
+  const factsAU=localFacts(variant);
+  const audit=auditFields(factsAU);
+  if (variant.identity_conflicts?.length) {
+    box.append(part('p','fact-warning','Check variant identity · '+variant.identity_conflicts.map(k=>byKey[k]?.en||k).join(', '),
+      '版本身份有冲突 · '+variant.identity_conflicts.map(k=>byKey[k]?.zh||k).join('、')));
+  }
+  for (const obs of factsAU) {
     const source = evidence(data,obs);
     const line=part('div','source-credit');
     line.append(linkFor(source.name,source.url));
+    if (currentManufacturer(obs)) {
+      line.append(bi('span','Verified manufacturer evidence · until '+obs.valid_until,'厂家核实 · 有效至 '+obs.valid_until));
+      if (obs.scope) line.append(element('span',obs.scope));
+    }
+    if (obs.source_trim) line.append(element('span',[obs.source_year,obs.source_trim].filter(Boolean).join(' ')));
     if (obs.date) line.append(element('span',obs.date));
     if (obs.price_date) line.append(bi('span','Price date '+obs.price_date,'价格日期 '+obs.price_date));
     box.append(line);
+    if (obs.unverified_specs && Object.keys(obs.unverified_specs).length) {
+      box.append(unverifiedNote(obs.unverified_specs));
+    }
   }
   if (priceWarning(variant)) box.append(part('p','fact-warning','Published prices differ. Check the date and tax basis for each source.',
     '来源价格有差异，请核对报价日期、税费口径和版本。'));
@@ -2126,16 +2609,17 @@ function openSheet(variant) {
   for (const [group, items] of detailGroups()) {
     const grid = element('dl');
     for (const f of items) {
-      const facts=variant.observations.filter(o=>valid(o.specs[f.key]));
+      const facts=factsAU.filter(o=>valid(o.specs[f.key]));
       const parts=facts.map(o=>report(o.specs,f.key));
       if (f.key === 'model_year' && variant.model_year) parts.push([String(variant.model_year)]);
       if (f.key === 'registrations' && variant.registrations) parts.push([fmt(variant.registrations.count) + ' · ' + variant.registrations.fuel]);
       if (!parts.length) continue;
       const dd = element('dd');
+      if (audit[f.key]) dd.append(badgeFor(audit[f.key]));
       parts.forEach((pair,i)=>{
         const entry=bi('div',...pair);
         const obs=facts[i];
-        if (obs && (variant.observations.length>1 || ['carexpert','carsales','carfitt'].includes(obs.source))) {
+        if (obs && (factsAU.length>1 || obs.status==='verified' || ['carexpert','carsales','carfitt'].includes(obs.source))) {
           const ref=evidence(data,obs);
           const attribution=part('div','source-by-field');
           attribution.append(linkFor(ref.name,ref.url));
@@ -2149,6 +2633,29 @@ function openSheet(variant) {
     }
     if (grid.childElementCount) box.append(bi('h3',...group),grid);
   }
+  for (const obs of [...(variant.reference_observations||[]),...(variant.manufacturer_evidence||[]).filter(o=>!currentManufacturer(o))]) {
+    const source=evidence(data,obs);
+    const details=part('details','reference-only');
+    details.append(bi('summary',source.name+' · Reference only, excluded from AU filters',
+      source.name+' · 仅供参考，不用于澳洲筛选'));
+    if (source.url?.startsWith('https://')) details.append(linkFor(source.name,source.url));
+    if (obs.date) details.append(element('span',' · '+obs.date));
+    if (obs.valid_until) details.append(bi('span',' · Valid until '+obs.valid_until,' · 有效至 '+obs.valid_until));
+    if (obs.scope) details.append(element('span',' · '+obs.scope));
+    const grid=element('dl');
+    for (const f of definitions) if (valid(obs.specs?.[f.key]) && !urbanFields.has(f.key)) {
+      grid.append(bi('dt',f.en,f.zh),bi('dd',...report(obs.specs,f.key)));
+    }
+    details.append(grid);
+    if (obs.unverified_specs && Object.keys(obs.unverified_specs).length) details.append(unverifiedNote(obs.unverified_specs));
+    box.append(details);
+  }
+  for (const record of variant.match_reviews||[]) {
+    const other=data.variants.find(r=>r.id===record.id);
+    if (!other) continue;
+    box.append(part('p','fact-warning','Not merged with '+title(other)+' · '+record.fields.map(k=>byKey[k]?.en||k).join(', '),
+      '关联待核，未合并到 '+title(other)+' · '+record.fields.map(k=>byKey[k]?.zh||k).join('、')));
+  }
   $('#sheet').showModal();
   $('#sheet').scrollTop = 0;
 }
@@ -2161,7 +2668,7 @@ function comparison() {
   const variants = comparisons.rows(selected);
   $('#comparison').hidden = $('#clear').hidden = view === 'fleet' || !variants.length;
   if ($('#comparison').hidden) return;
-  const target=$('#urbanCompare'), url=comparisonUrl(variants);
+  const target=$('#urbanCompare'), url=publicLink(comparisonUrl(variants));
   target.hidden=!url;
   if (url) target.href=url;
   else target.removeAttribute('href');
@@ -2193,6 +2700,14 @@ function tableValue(item,key) {
     return cell;
   }
   const cell = element('td');
+  const verdict=item.audit?.[key];
+  if (verdict && verdict!=='agreed') cell.append(badgeFor(verdict));
+  if (!row.fuels && ['range_km','fuel_l_100km','energy_kwh_100km','minutes'].includes(key) && item.values[key].length) {
+    for (const text of uniq(localFacts(row).filter(o=>valid(o.specs[key])).map(o=>plain(...report(o.specs,key))))) {
+      cell.append(element('div',text));
+    }
+    return cell;
+  }
   for (const v of item.values[key]) {
     const text = ['total','registrations'].includes(key) ? [fmt(v)] :
       ['msrp','drive','ex_lct_aud','service_5yr_aud'].includes(key) || key.startsWith('da_') ? [aud.format(v)] : words(key,v);
@@ -2210,7 +2725,9 @@ function urbanLinks(review) {
   for (const ref of review.links) {
     const source=ref.source==='AU manufacturer'?['AU official','澳洲官网']:[ref.source,ref.source];
     const a=bi('a',source[0]+' · '+ref.label[0],source[1]+' · '+ref.label[1]);
-    a.href=ref.url;
+    const url=publicLink(ref.url);
+    if (!url) continue;
+    a.href=url;
     a.target='_blank';
     a.rel='noopener noreferrer';
     links.append(a);
@@ -2268,18 +2785,24 @@ function cardOptions() {
     .filter(([value])=>value==='default'||fields.includes(byKey[value.split(':')[0]]));
 }
 function renderEvidence(gaps) {
+  basicResultCount=0;
   const panel=$('#evidence');
   const priorOpen = new Set([...panel.querySelectorAll('details[open]')].map(node=>node.id));
   panel.replaceChildren();
-  panel.hidden = view==='fleet' || !(gaps.length || oneMissing.length);
+  const active=Object.keys(state.filters);
+  panel.hidden = view==='fleet' || (!active.length && !relaxationHistory.length);
   if (panel.hidden) return;
-  if (gaps.length) {
+  if (relaxationHistory.length) panel.append(action('text-button','Undo last relaxation','撤回上次放宽',()=>{
+    state.filters=relaxationHistory.pop();
+    startOver();redraw();
+  }));
+  if (gaps.length || !matches.length) {
     const row=part('div','gap-row');
     const details=element('details');
     details.id='missingBreakdown';
     details.open=priorOpen.has(details.id);
     const counts=gaps.map(keys=>keys.length);
-    const low=Math.min(...counts), high=Math.max(...counts);
+    const low=counts.length ? Math.min(...counts) : 0, high=counts.length ? Math.max(...counts) : 0;
     const range=low===high ? String(low) : low+'–'+high;
     details.append(bi('summary',
       fmt(gaps.length)+' excluded for missing data · '+range+' missing '+(high===1?'spec':'specs')+' each',
@@ -2293,21 +2816,20 @@ function renderEvidence(gaps) {
       list.append(bi('li',byKey[key].en+' · '+fmt(n),byKey[key].zh+' · '+fmt(n)+' 个版本'));
     }
     details.append(list);
-    row.append(details);
+    if (gaps.length) row.append(details);
     const filters=basicConditions(state.filters);
     if (!matches.length && filters) {
       const count=findRows(rows,{...state,filters}).length;
+      basicResultCount=count;
       if (count) row.append(action('text-button basic-search',
         'Use powertrain, MSRP and range ('+count+')','只筛动力、指导价和续航（'+count+' 款）',()=>{
-          state.filters=filters;
-          startOver();
-          redraw();
+          relaxFilters(active.filter(k=>!Object.hasOwn(filters,k)));
         }));
     }
     if (!matches.length && Object.keys(state.filters).length) {
-      const n=state.saleScope==='onSale' ? rows.filter(item=>item.onSale).length : rows.length;
-      row.append(action('text-button','Clear filters · '+fmt(n)+' variants in scope',
-        '清空筛选，浏览当前范围内 '+fmt(n)+' 个版本',clearFilters));
+      const n=Array.from(searchCandidates(rows,state)).length;
+      row.append(action('text-button','Remove conditions · '+fmt(n)+' variants',
+        '移除条件，保留搜索范围（'+fmt(n)+' 款）',()=>relaxFilters(active)));
     }
     panel.append(row);
   }
@@ -2334,6 +2856,50 @@ function renderEvidence(gaps) {
     details.append(list);
     panel.append(details);
     fill();
+  }
+  if (!active.length) return;
+  const diagnostics=element('details');
+  diagnostics.id='diagnostics';
+  diagnostics.open=priorOpen.has('diagnostics');
+  const report=explainFilters(rows,state);
+  const absent=report.details.filter(d=>report.total && d.missing===report.total);
+  if (absent.length) {
+    panel.prepend(part('p','absent-fields',
+      'No local data for '+absent.map(d=>byKey[d.key].en).join(', ')+'. These filters require evidence.',
+      '当前范围内以下条件缺少澳洲数据，无法核实匹配。'+absent.map(d=>byKey[d.key].zh).join('、')));
+  }
+  const best=report.details[0];
+  if (!matches.length && best.gain) {
+    panel.append(action('text-button', 'Remove '+byKey[best.key].en+' · '+best.gain+' matches',
+      '移除'+byKey[best.key].zh+'可匹配 '+best.gain+' 款',()=>relaxFilters([best.key])));
+  }
+  diagnostics.append(bi('summary','Filter impact · '+fmt(report.total)+' candidates','条件影响 · '+fmt(report.total)+' 个候选版本'),
+    bi('p','Counts overlap. Gains keep all other filters.','各项独立统计，可重叠。新增数保留其他条件。'));
+  const list=part('div','diagnostic-list');
+  for (const d of report.details) {
+    const line=element('div');
+    line.append(bi('span',filterText(d.key,d.rule,0),filterText(d.key,d.rule,1)),
+      bi('span',d.failed+' excluded · '+d.missing+' unknown',d.failed+' 不符 · '+d.missing+' 缺失'),
+      action('link-button','Remove (+'+d.gain+')','移除（+'+d.gain+'）',()=>relaxFilters([d.key])));
+    list.append(line);
+  }
+  diagnostics.append(list);
+  panel.append(diagnostics);
+  if (!matches.length && report.near.length) {
+    const preview=element('details');
+    preview.id='nearMatches';
+    preview.open=priorOpen.has(preview.id);
+    preview.append(bi('summary','Closest variants · excluded from results and current exports',
+      '接近的版本 · 不计入匹配和当前导出'));
+    for (const {item,failed,missing} of report.near) {
+      const line=part('div','near-variant');
+      line.append(action('variant-link',...names(item.row),()=>openSheet(item.row)));
+      for (const [keys,en,zh] of [[failed,'Outside filters','不符'],[missing,'Unknown','缺失']]) {
+        if (keys.length) line.append(bi('span',en+' · '+keys.map(k=>byKey[k].en).join(', '),zh+' · '+keys.map(k=>byKey[k].zh).join('、')));
+      }
+      preview.append(line);
+    }
+    panel.append(preview);
   }
 }
 function updateStatus() {
@@ -2364,7 +2930,7 @@ function overviewStats(items, sourcesMap) {
   let twoSource = 0, threeSource = 0;
   for (const item of items) {
     const obs = item.row ? item.row.observations : item.observations;
-    const seen = new Set((obs || []).map(o => o.source));
+    const seen = new Set((obs || []).filter(o=>!overseas(o)).map(o => o.source));
     if (seen.size === 2) twoSource += 1;
     else if (seen.size >= 3) threeSource += 1;
     for (const id of activeIds) {
@@ -2382,6 +2948,13 @@ function overviewStats(items, sourcesMap) {
 }
 function overview(columns) {
   const fleet = view==='fleet';
+  $('#auditStats').hidden=fleet;
+  if (!fleet) {
+    const totals={agreed:0,conflict:0,pending:0};
+    for (const item of rows) for (const verdict of Object.values(item.audit)) totals[verdict]++;
+    ui('auditStats','36-month attributes · '+fmt(totals.agreed)+' agree · '+fmt(totals.conflict)+' conflicts · '+fmt(totals.pending)+' to check',
+      '近三年属性 · 一致 '+fmt(totals.agreed)+' · 冲突 '+fmt(totals.conflict)+' · 待核 '+fmt(totals.pending));
+  }
   const makeCell = (id, en, zh, n, tip) => {
     const cell = element('div'), strong = element('strong', fmt(n));
     strong.id = id;
@@ -2401,8 +2974,8 @@ function overview(columns) {
       ['columnCount','Visible columns','可见列',columns.length],
     ].map(([id, en, zh, n]) => makeCell(id, en, zh, n));
   } else {
-    const stats = overviewStats(data.variants, data.sources);
-    const multiPct = data.variants.length ? ((stats.twoSource + stats.threeSource) / data.variants.length * 100).toFixed(1) : '0.0';
+    const stats = overviewStats(rows, data.sources);
+    const multiPct = rows.length ? ((stats.twoSource + stats.threeSource) / rows.length * 100).toFixed(1) : '0.0';
     const multi = element('div');
     multi.title = plain(
       `Variants matched across 2 / 3 sources (${multiPct}% multi-source)`,
@@ -2417,7 +2990,7 @@ function overview(columns) {
     multi.append(part('span', 'summary-label', '2-source / 3-source', '双源 / 三源'), strong);
     cells = [
       makeCell('visibleCount', 'Current results', '当前结果', matches.length),
-      makeCell('totalCount', 'All records', '全部记录', data.variants.length),
+      makeCell('totalCount', '36-month scope', '近三年范围', rows.length),
       multi,
       ...stats.sources.map(s => makeCell(s.id + 'Count', s.en, s.zh, s.count)),
       makeCell('columnCount', 'Visible columns', '可见列', columns.length),
@@ -2426,11 +2999,14 @@ function overview(columns) {
   $('#summary').replaceChildren(...cells);
   $('#centerVisibleCount').textContent=fmt(modelGroups.length);
   if (modelGroups.length) ui('mobileViewResults','View '+modelGroups.length+' models','查看 '+modelGroups.length+' 个车系');
+  else if (basicResultCount) ui('mobileViewResults','Use power, MSRP & range ('+basicResultCount+')','只筛动力、指导价和续航（'+basicResultCount+' 款）');
   else if (!$('#evidence').hidden) ui('mobileViewResults','View missing specs','查看缺项');
   else ui('mobileViewResults','Adjust filters','调整筛选条件');
   updateStatus();
 }
 function render() {
+  tableEpoch++;
+  clearCells?.();
   $('#enumPopup').hidden=true;
   syncConditions();
   const {exact,review,gaps}=classifyRows(rows,state);
@@ -2559,7 +3135,9 @@ function redraw() {
 }
 function refreshSaleMonth() {
   const previous=views.specs;
-  if (!previous || previous.scopeMonth===beijingMonth()) return;
+  const today=urbanToday();
+  if (!previous || (previous.scopeMonth===beijingMonth() && evidenceDay===today)) return;
+  if (evidenceDay!==today) reviewCatalogue(data,today);
   const latest=initView(false);
   latest.config=previous.config;
   views.specs=latest;
@@ -2568,6 +3146,8 @@ function refreshSaleMonth() {
   if (view==='specs') switchView('specs');
 }
 function switchView(next) {
+  detachHistory();
+  relaxationHistory=[];
   view=next;
   views[view] ??= initView(view==='fleet');
   const current=views[view];
@@ -2596,9 +3176,13 @@ function setup(catalogue) {
   $('#close-sheet').onclick=()=>$('#sheet').close();
   $('#centerMode').onclick=()=>changeMode('center');
   $('#tableMode').onclick=()=>changeMode('table');
+  clearCells=bindCellSelection();
+  $('#modelPicker').onclick=$('#sideModelPicker').onclick=openModels;
   $('#globalSearch').oninput=e=>{state.q=e.target.value;startOver();render();};
-  $('#resetFilters').onclick=$('#restoreCoreDefaults').onclick=$('#mobileRestoreDefaults').onclick=resetView;
-  $('#clearCoreFilters').onclick=clearFilters;
+  $('#resetFilters').onclick=$('#mobileRestoreDefaults').onclick=resetView;
+  $('#clearAllFilters').onclick=clearFilters;
+  $('#clearCoreFilters').onclick=()=>setCommon(false);
+  $('#restoreCoreDefaults').onclick=()=>setCommon(true);
   for (const [id,scope] of [['saleScopeOnSale','onSale'],['saleScopeAll','all']]) {
     $('#'+id).onclick=()=>{state.saleScope=scope;startOver();redraw();};
   }
@@ -2607,12 +3191,14 @@ function setup(catalogue) {
   $('#applyFilterRefresh').onclick=()=>{startOver();redraw();};
   $('#clear').onclick=()=>{selected.clear();render();};
   $('#clearFieldFilters').onclick=()=>{
+    relaxationHistory=[];
     state.filters=Object.fromEntries(Object.entries(state.filters).filter(([k,r])=>r.core));
     startOver();redraw();
   };
   $('#cardSortSelect').onchange=e=>{state.cardOrder=e.target.value;limit=30;render();};
   $('#loadMoreCards').onclick=()=>{limit+=30;showCards();};
   $('#mobileViewResults').onclick=()=>{
+    if (!modelGroups.length && basicResultCount) $('#evidence .basic-search')?.click();
     const target = modelGroups.length ? $('#cardList') : $('#evidence').hidden ? $('#centerConditionList') : $('#evidence');
     const details = target === $('#evidence') && target.querySelector('details');
     if (details) details.open=true;
@@ -2622,6 +3208,7 @@ function setup(catalogue) {
   };
   $('#toggleSidePanel').onclick=()=>{collapsed=!collapsed;updateLayout();};
   $('#saveHistory').onclick=$('#saveLocal').onclick=saveCurrent;
+  bindHistoryFiles();
   $('#copySyncId').onclick=copyCode;
   $('#loadHistory').onclick=loadCode;
   $('#exportCsv').onclick=()=>downloadFile('csv','current');
@@ -2653,9 +3240,48 @@ function setup(catalogue) {
   resize.observe($('.topbar'));
   resize.observe($('#tableHead'));
 }
-fetch('./catalogue.json', { cache: 'no-cache' }).then(response => {
-  if (!response.ok) throw new Error('Catalogue unavailable');
-  return response.json();
-}).then(setup).catch(() => {
-  label($('#dataMeta'),'The vehicle catalogue is currently unavailable.','暂时无法加载车辆数据。');
+// Keep the unsealed path for local demos. Production pins the byte stream in the page.
+function catalogueRequest(start=0) {
+  const declaration=document.querySelector('meta[name="au-catalogue"]');
+  const pin=declaration?.content;
+  if (!declaration) return {cache:'no-cache'};
+  if (!/^\d{8}T\d{6}Z [1-9]\d{0,7} [0-9a-f]{64}$/.test(pin)) throw Error('Invalid catalogue manifest');
+  const size=Number(pin.split(' ')[1]);
+  if (size>=24*1024*1024 || start>=size) throw Error('Invalid catalogue size');
+  const end=Math.min(size,start+4*1024*1024)-1;
+  return {cache:'no-store',headers:size>8*1024*1024 ? {Range:'bytes='+start+'-'+end} : {}};
+}
+async function readCatalogue(response) {
+  if (!response.ok) throw Error('Catalogue unavailable');
+  const pin=document.querySelector('meta[name="au-catalogue"]')?.content;
+  if (!pin) return response.json();
+  const [batch,bytes,hash]=pin.split(' ');
+  const size=Number(bytes), data=new Uint8Array(size);
+  let start=0;
+  while (start<size) {
+    const part=response.status===206;
+    const end=part ? Math.min(size,start+4*1024*1024) : size;
+    if (part && response.headers.get('Content-Range')!=='bytes '+start+'-'+(end-1)+'/'+size)
+      throw Error('Incorrect catalogue range');
+    if (!part && (response.status!==200 || start)) throw Error('Incomplete catalogue');
+    const block=new Uint8Array(await response.arrayBuffer());
+    if (block.length!==end-start) throw Error('Catalogue size mismatch');
+    data.set(block,start);
+    start=end;
+    if (start<size) response=await fetch("./catalogue.json",catalogueRequest(start));
+  }
+  const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),
+    n=>n.toString(16).padStart(2,'0')).join('');
+  if (actual!==hash) throw Error('Catalogue checksum mismatch');
+  const parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(data));
+  if (parsed.batch!==batch || parsed.demo!==false || parsed.market!=='AU') throw Error('Catalogue mismatch');
+  return parsed;
+}
+async function loadCatalogue() {
+  const request=catalogueRequest();
+  return readCatalogue(await fetch('./catalogue.json',request));
+}
+// Load after the functions used by the offline audit and tests.
+loadCatalogue().then(setup).catch(() => {
+  label($('#dataMeta'),'Catalogue unavailable or out of sync. Reload to retry.','车辆目录暂时无法加载或版本不一致，请刷新重试。');
 });
