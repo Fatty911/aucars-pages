@@ -727,6 +727,7 @@ const priceTypes = {
 };
 function words(key, value) {
   const en = String(value);
+  if (en==='Announced update') return [en,'已公布更新计划，未确认推送'];
   if (key==='ancap_status') return [en,en==='Unrated'?'未评级':'有评估报告'];
   if (key==='ancap_result') return [en,en.replace(/ stars$/, ' 星')];
   if (key==='ancap_scope' && en==='All variants') return [en,'全部版本'];
@@ -1262,7 +1263,11 @@ function explainFilters(source,config) {
     if (deficits.length>0 && deficits.length<rules.length) near.push({item,failed,missing});
   }
   details.sort((a,b)=>b.gain-a.gain || (b.missing+b.failed)-(a.missing+a.failed));
-  near.sort((a,b)=>a.missing.length+a.failed.length-b.missing.length-b.failed.length || a.failed.length-b.failed.length);
+  // Show a near-complete vehicle with no disqualifier before a known failure.
+  // A sparse listing does not outrank a car with actual measurements.
+  const pendingOnly=x=>!x.failed.length && x.missing.length<=3 && x.missing.length*2<rules.length;
+  near.sort((a,b)=>Number(pendingOnly(b))-Number(pendingOnly(a)) ||
+    a.missing.length+a.failed.length-b.missing.length-b.failed.length || a.failed.length-b.failed.length);
   return {total,details,near:near.slice(0,5)};
 }
 // Match the public crawl_cars page hierarchy, retaining AU field names and units.
@@ -2916,6 +2921,13 @@ function renderEvidence(gaps) {
     for (const {item,failed,missing} of report.near) {
       const line=part('div','near-variant');
       line.append(action('variant-link',...names(item.row),()=>openSheet(item.row)));
+      if (!failed.length && active.every(key=>state.filters[key].core)) {
+        const result=assess(item,Object.entries(state.filters));
+        if (result?.pending.length) {
+          const score=result.checked+'/'+(result.checked+result.pending.length);
+          line.append(bi('b',score+' confirmed · pending',score+' 项已符合 · 其余待核'));
+        }
+      }
       for (const [keys,en,zh] of [[failed,'Outside filters','不符'],[missing,'Unknown','缺失']]) {
         if (keys.length) line.append(bi('span',en+' · '+keys.map(k=>byKey[k].en).join(', '),zh+' · '+keys.map(k=>byKey[k].zh).join('、')));
       }
