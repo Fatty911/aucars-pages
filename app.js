@@ -713,6 +713,8 @@ const marketScopes = {
 const urbanLabels = {
   'AU subscription (HW4 + OTA)':'澳洲可订阅（需 HW4 和软件开通）',
   'Announced for AU':'澳洲已公布计划',
+  'NGP hardware absent':'该版本未配备 NGP 硬件',
+  'Not yet available in AU':'澳洲尚未开放',
   'Reference only':'仅供参考，澳洲未核实',
   'Needs review':'待重新核实',
   'Conflicting evidence':'来源有分歧',
@@ -828,6 +830,18 @@ function reviewCatalogue(catalogue,today=urbanToday()) {
           noa_ai:review.specs.noa_ai};
         delete review.plan;
         delete review.requirements;
+      }
+    }
+    if (review.plan && v.make==='XPeng') {
+      const evidence=(v.manufacturer_evidence||[]).find(o=>o.source==='xpeng-ngp-hardware' &&
+        currentManufacturer(o,today) && ['Not fitted','Not yet available in AU'].includes(o.specs.city_noa));
+      if (evidence) {
+        review.specs.noa_status=evidence.specs.city_noa==='Not fitted'?'NGP hardware absent':'Not yet available in AU';
+        review.specs.noa_sources.push(evidence.name);
+        review.links.push({source:evidence.name,url:evidence.url,label:['Hardware eligibility','硬件要求']});
+        review.reviewed=evidence.date;
+        if (evidence.valid_until<review.reviewBy) review.reviewBy=evidence.valid_until;
+        delete review.plan;
       }
     }
     v.urbanReview=review;
@@ -1296,7 +1310,7 @@ function entries(row, key, catalogue, observations=localFacts(row)) {
   if (key === 'sources') return [uniq(row.observations.map(o => o.source)).length];
   if (urbanFields.has(key) && row.urbanReview) {
     const review=row.urbanReview.specs;
-    if (key==='city_noa' && ['Conflicting evidence','HW3 rollout unconfirmed','Hardware unverified'].includes(review.noa_status)) return [];
+    if (key==='city_noa' && ['Conflicting evidence','HW3 rollout unconfirmed','Hardware unverified','Needs review'].includes(review.noa_status)) return [];
     if (valid(review[key])) return Array.isArray(review[key]) ? review[key] : [review[key]];
     if (key!=='city_noa') return [];
   }
@@ -2945,6 +2959,12 @@ function urbanPanel(review) {
     wrap.append(bi('b',s.noa_system+' · AUD '+s.noa_monthly+'/month',s.noa_system+' · 每月 '+s.noa_monthly+' 澳元'));
     wrap.append(bi('p','Check HW4, software rollout and an active subscription for this vehicle. The driver must supervise and be ready to take over.',
       '澳洲车系提供此服务，具体车辆需确认 HW4、软件推送及订阅状态。驾驶员必须全程监督并随时接管。'));
+  } else if (s.noa_status==='NGP hardware absent') {
+    wrap.append(bi('p','This Australian version lacks the hardware required for NGP.',
+      '此澳版车型缺少 NGP 所需的硬件。品牌公布的升级计划不适用于该版本。'));
+  } else if (s.noa_status==='Not yet available in AU') {
+    wrap.append(bi('p','This Ultra has NGP hardware. Australian activation is planned for 2027 and remains unconfirmed.',
+      '此 Ultra 版本已配备 NGP 硬件。澳洲计划于 2027 年开放，目前尚未开通。'));
   } else if (s.noa_status==='Announced for AU') {
     wrap.append(bi('p','XPENG plans NGP in Australia in 2027. No activation or upgrade is confirmed for this version.',
       '小鹏计划于 2027 年在澳洲推出 NGP，尚未确认此版本能够使用或升级。'));
