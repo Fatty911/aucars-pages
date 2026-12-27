@@ -751,7 +751,10 @@ function urbanReview(row,market,today) {
   const ref=urbanIndex.get(norm(row.make+'|'+row.model));
   if (!ref) return null;
   const power=uniq(row.observations.map(o=>o.specs.powertrain).filter(valid));
-  if (power.length!==1 || power[0]!==ref.power) return null;
+  const powerX = row.make==='XPeng' && row.model==='L03' && row.trim==='PowerX Long Range' &&
+    power[0]==='PHEV' && (row.manufacturer_evidence||[]).some(o=>o.source==='xpeng-ngp-hardware' &&
+      currentManufacturer(o,today) && o.specs.city_noa==='Not fitted');
+  if (power.length!==1 || (power[0]!==ref.power && !powerX)) return null;
   const links=[];
   for (const [i,url] of ref.oem.entries()) links.push({
     source:'AU manufacturer',url,
@@ -903,6 +906,8 @@ const brands = {
   XPENG:'小鹏', ZEEKR:'极氪'
 };
 const meanings = {
+  'Optional':'选装', 'Subscription required':'需有效订阅', 'Not yet available in AU':'澳洲尚未开放',
+  'On sale':'在售', 'Package only':'仅为选装包',
   'CarExpert':'CarExpert 澳洲车型库','carsales':'carsales 澳洲车型库','CarsGuide':'CarsGuide 澳洲车型库',
   'CarFitt Australia':'CarFitt 澳洲车型库','Australian BEV Directory':'澳洲纯电车型库',
   'Supported':'支持', 'Not supported':'不支持', 'Ute':'皮卡','Wagon':'旅行车','Coupe':'轿跑',
@@ -1040,6 +1045,7 @@ const definitions = [
   ['accel_s',2,'0–100 km/h (s)','百公里加速（秒）',1],
   ['top_kmh',2,'Top speed (km/h)','最高车速（公里/时）',1],
   ['drag_cd',6,'Drag coefficient (Cd)','风阻系数',1],
+  ['drag_cd_digital',6,'Cd with optional digital mirrors','选装电子后视镜风阻系数',1],
   ['turn_radius_m',7,'Turning radius (m)','转弯半径（米）',1],
   ['rear_steer',7,'Rear-wheel steering','后轮转向'],
   ['city_noa',8,'City NOA incl. subscriptions','城市 NOA（含订阅）'],
@@ -1494,7 +1500,7 @@ const hierarchy = [
     ['Crash testing','碰撞测试','rating stars rating_year van_score safety ancap_status ancap_scope ancap_period ancap_result']]],
   ['Exterior & security','外部/防盗',[
     ['Remote access','远程 / 钥匙','remote_start remote_climate app_control phone_key mobile_key smart_key remote_lock keyless_entry key_types'],
-    ['Body & equipment','车身与外部配置','length_mm height_mm kerb_kg drag_cd width_mm wheelbase_mm clearance_mm tare_kg min_kerb_kg max_kerb_kg reported_mass_kg gvm_kg braked_kg unbraked_kg powered_boot sliding_doors sunroof roof_glass']]],
+    ['Body & equipment','车身与外部配置','length_mm height_mm kerb_kg drag_cd drag_cd_digital width_mm wheelbase_mm clearance_mm tare_kg min_kerb_kg max_kerb_kg reported_mass_kg gvm_kg braked_kg unbraked_kg powered_boot sliding_doors sunroof roof_glass']]],
   ['Seats','座椅',[
     ['Seat memory','座椅记忆','driver_memory'],['Seats & space','座椅与空间','flat_front driver_electric passenger_electric power_seat heated_seats ventilated_seats massage_seats heated_front heated_rear cooled_front boot_l boot_five_l boot_folded_l boot_method']]],
   ['Lighting','灯光',[['Exterior lights','灯光功能','auto_lights high_beam day_lights led_headlights fog_led']]],
@@ -1568,6 +1574,11 @@ function listedNewInAustralia(o, catalogue) {
   return (s.price_basis==='msrp_excl_on_roads' && s.price_aud>0) ||
     Object.keys(s).some(k=>/^da_(nsw|vic|qld|sa|wa|act|tas|nt)$/.test(k) && s[k]>0);
 }
+function saleEvidence(row, catalogue) {
+  if (catalogue.market!=='AU' || catalogue.demo!==false || row.fuels) return [];
+  return (row.au_offers||[]).filter(o=>currentManufacturer(o) && publicLink(o.url) &&
+    ['On sale','Package only'].includes(o.specs.sale_status));
+}
 function rowIsOnSale(row, current, catalogue, months=launchMonths(row)) {
   if (months.length && months[0]>current) return false;
   let approved=false;
@@ -1584,7 +1595,10 @@ function rowIsOnSale(row, current, catalogue, months=launchMonths(row)) {
       }
     }
   }
-  return approved || row.observations.some(o=>listedNewInAustralia(o,catalogue));
+  const offers=saleEvidence(row,catalogue);
+  if (offers.some(o=>o.specs.sale_status==='Package only')) return false;
+  return approved || row.observations.some(o=>listedNewInAustralia(o,catalogue)) ||
+    offers.some(o=>o.specs.sale_status==='On sale');
 }
 function saleInventory(catalogue,current) {
   const result=[];
@@ -2791,6 +2805,19 @@ function openSheet(variant) {
   label($('#sheet-title'),...names(variant));
   label($('#close-sheet'),'Close','关闭');
   box.replaceChildren();
+  if (!variant.fuels) {
+    const current=saleEvidence(variant,data);
+    for (const o of variant.au_offers||[]) {
+      const line=part('div','source-credit');
+      const packageOnly=o.specs.sale_status==='Package only';
+      const reason=current.includes(o)?(packageOnly?['Option package, not a separate grade','选装包，不单列在售']:
+        ['Current new-car offer','澳洲新车在售依据']):['Offer needs review','在售依据待复核'];
+      line.append(bi('strong',...reason),linkFor(o.name,o.url),element('span',o.scope),
+        bi('span','Reviewed '+o.date+' · review by '+o.valid_until,'核验于 '+o.date+' · 复核期限 '+o.valid_until));
+      box.append(line);
+    }
+    box.append(focusSummary(indexRow(variant,data)));
+  }
   if (variant.urbanReview) box.append(urbanPanel(variant.urbanReview));
   const factsAU=localFacts(variant);
   const audit=auditFields(factsAU);
@@ -3211,7 +3238,114 @@ function coverageRows(items,full=false) {
   }
   return counts.sort((a,b)=>a.known/(a.total||1)-b.known/(b.total||1));
 }
+const focusFields=['drag_cd','sentry','city_noa','phone_key'];
+const focusLabels={
+  confirmed:['Confirmed value','已核实数值'], standard:['Standard','标配'], optional:['Optional','选装'],
+  paid:['Subscription required','需有效订阅'], absent:['Not fitted','明确未配备'],
+  pending:['Awaiting AU rollout','澳洲尚未开放'], planned:['Announcement only','仅有预告'],
+  conflict:['Conflicting evidence','来源冲突'], legacy:['Legacy claim to verify','历史线索待核'],
+  expired:['Review expired','已过复核期'], overseas:['Overseas only','仅有海外资料'],
+  reference:['Reference only','仅供参考'], unknown:['Not documented','资料未披露']
+};
+function focusStatus(item,key) {
+  const row=item.row, values=item.values[key]||[];
+  const old=(row.observations||[]).some(o=>!overseas(o) && valid(o.unverified_specs?.[key]));
+  const refs=(row.manufacturer_evidence||[]).filter(o=>valid(o.specs?.[key]));
+  const external=(row.reference_observations||[]).some(o=>valid(o.specs?.[key]));
+  const status=row.urbanReview?.specs?.noa_status;
+  let kind;
+  if (values.length>1 || item.audit?.[key]==='conflict' || key==='city_noa' && status==='Conflicting evidence') kind='conflict';
+  else if (values.length) {
+    const first=values[0];
+    if (key==='drag_cd') kind='confirmed';
+    else if (first==='Standard') kind='standard';
+    else if (first==='Not fitted') kind='absent';
+    else if (first==='Optional') kind='optional';
+    else if (first==='Not yet available in AU') kind='pending';
+    else if (first==='Subscription required'||first==='AU subscription (HW4 + OTA)') kind='paid';
+    else kind='reference';
+  } else if (refs.some(o=>o.valid_until<evidenceDay) || key==='city_noa' && status==='Needs review') kind='expired';
+  else if (refs.some(o=>o.specs[key]==='Announced update') || key==='city_noa' && row.urbanReview?.plan) kind='planned';
+  else if (old) kind='legacy';
+  else if (refs.length) kind='reference';
+  else if (external) kind='overseas';
+  else kind='unknown';
+  const rule=coreRule(coreByKey.get(key));
+  const result=values.length && assess(item,[[key,rule]]);
+  return {kind,old,known:!!values.length,met:!!result && !result.pending.length,external};
+}
+function focusValue(item,key,info) {
+  if (info.kind==='confirmed') return 'Cd '+item.values[key][0];
+  if (key==='city_noa' && info.kind==='absent' && item.values.noa_status?.includes('NGP hardware absent'))
+    return plain('No NGP hardware','未配备 NGP 硬件');
+  return plain(...focusLabels[info.kind]);
+}
+function focusSummary(item) {
+  const summary=part('section','focus-summary');
+  for (const key of focusFields) {
+    const info=focusStatus(item,key), f=byKey[key];
+    const cell=part('div','focus-fact');
+    cell.append(bi('small',f.en,f.zh),element('strong',focusValue(item,key,info)));
+    if (info.old && info.known) cell.append(bi('small','Verified independently','旧线索已另行核验'));
+    summary.append(cell);
+  }
+  return summary;
+}
+let focusKey='drag_cd', focusLimit=30;
+function showFocus(pool) {
+  if (!$('#focusReview').open) return;
+  const target=$('#focusChoices'), filter=$('#focusFilter'), search=$('#focusSearch');
+  const groups=focusFields.map(key=>pool.map(item=>({item,...focusStatus(item,key)})));
+  const choices=groups[focusFields.indexOf(focusKey)];
+  choices.forEach((entry,index)=>{entry.allFour=groups.every(group=>group[index].met);});
+  target.replaceChildren(...focusFields.map((key,index)=>{
+    const entries=groups[index],f=byKey[key];
+    const tab=button(f.en,f.zh,()=>{
+      focusKey=key; focusLimit=30; filter.value='all'; showFocus(pool);
+      target.children[index].focus({preventScroll:true});
+    },key===focusKey);
+    const n=entries.filter(e=>e.known).length, m=entries.filter(e=>e.met).length;
+    tab.append(element('span',plain(n+' known · '+m+' meet default','已知 '+n+' · 达标 '+m)));
+    return tab;
+  }));
+  search.placeholder=plain('Find make or grade','搜索品牌或车型版本');
+  const categories={
+    all:['All statuses','全部状态'], met:['Meets default','符合默认条件'],
+    four:['Meets all four','四项均达标'],
+    reviewed:['Verified legacy claims','旧线索已复核'], unresolved:['Legacy claims pending','旧线索未确认'],
+    ...focusLabels
+  };
+  const includes=(e,c)=>c==='all' || c==='four' && e.allFour || c==='met' && e.met || c==='reviewed' && e.old && e.known ||
+    c==='unresolved' && e.old && !e.known || e.kind===c;
+  const options=Object.entries(categories).map(([id,[en,zh]])=>{
+    const count=choices.filter(e=>includes(e,id)).length;
+    return [id,en+' ('+count+')',zh+'（'+count+'）',count];
+  }).filter(opt=>['all','four'].includes(opt[0])||opt[3]);
+  optionsFor(filter,options,options.some(opt=>opt[0]===filter.value)?filter.value:'all');
+  const query=norm(search.value);
+  const list=choices.filter(e=>includes(e,filter.value) && (!query ||
+    norm(names(e.item.row).join(' ')).includes(query))).sort((a,b)=>Number(b.known)-Number(a.known));
+  $('#focusTotal').textContent=plain(list.length+' versions',list.length+' 个版本');
+  const container=$('#focusRows');
+  const previous=container.scrollTop;
+  container.replaceChildren(...list.slice(0,focusLimit).map(e=>{
+    const row=e.item.row;
+    const link=action('link-button',...names(row),()=>openSheet(row));
+    const state=element('span',focusValue(e.item,focusKey,e));
+    const source=localFacts(row).find(o=>valid(o.specs[focusKey]));
+    const ref=source && evidence(data,source);
+    const url=ref?.url || (focusKey==='city_noa' && row.urbanReview?.links?.[0]?.url);
+    const line=part('div','focus-row');
+    line.append(link,state,publicLink(url)?linkFor(ref?.name||plain('AU source','澳洲来源'),url):
+      element('span',e.old?plain('Legacy claim','旧记录'):'—'));
+    return line;
+  }));
+  if (!list.length) container.append(bi('p','No versions in this scope and status.','当前范围和核验状态下没有匹配版本。'));
+  container.scrollTop=focusLimit>30 ? previous : 0;
+  $('#moreFocus').hidden=list.length<=focusLimit;
+}
 function coverageGroup(items,scope) {
+  if (scope==='recent') return items;
   const fuels={fuel:['Petrol','Diesel'],hybrid:['HEV','MHEV','PHEV']};
   return items.filter(item=>{
     const power=item.values.powertrain;
@@ -3227,6 +3361,7 @@ function showCoverage() {
   if (section.hidden || !section.open) return;
   const scope=$('#coverageScope').value;
   const pool=scope==='matches'?matches:coverageGroup(rows,scope);
+  showFocus(pool);
   const query=norm($('#coverageSearch').value);
   const header=element('thead'),line=element('tr'),body=element('tbody');
   for (const title of [['Parameter','参数'],['Known in AU','澳版已知'],['Meets default','达到默认要求'],['Missing','缺失'],
@@ -3474,6 +3609,9 @@ function setup(catalogue) {
   CarsCore.mountCatalogue(document);
   data=catalogue;
   $('#fieldCoverage').ontoggle=showCoverage;
+  $('#focusReview').ontoggle=showCoverage;
+  $('#focusFilter').onchange=$('#focusSearch').oninput=()=>{focusLimit=30;showCoverage();};
+  $('#moreFocus').onclick=()=>{focusLimit+=30;showCoverage();};
   $('#coverageScope').onchange=$('#coverageAll').onchange=$('#coverageSearch').oninput=showCoverage;
   reviewCatalogue(data);
   comparisons=indexComparisons(data.variants);

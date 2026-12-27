@@ -6,9 +6,9 @@
   <title>AU Cars · Australian car specs and registrations · 澳洲汽车参数与登记</title>
   <meta name="description" content="Compare Australian car dimensions, engines, economy, comfort and driver assistance across petrol, diesel, hybrid and electric cars. 澳洲汽车参数与配置筛选。">
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=19">
-  <script defer src="app.js?v=21"></script>
-  <meta name="au-catalogue" content="20261217T021740Z 6547001 e9f1d6567e81feb56f47f7db4d1564cffaa9198ca1204a6504d8469539cd998d">
+  <link rel="stylesheet" href="styles.css?v=20">
+  <script defer src="app.js?v=22"></script>
+  <meta name="au-catalogue" content="20261217T021740Z 6597194 2ba96946c6baa09694a3e31cf352ab1051ed53b8403432b79778915fef60df5e">
 </head>
 <body>
 <div class="app-shell">
@@ -55,11 +55,24 @@
           <option value="fuel" data-ui="On-sale petrol and diesel|在售燃油（汽油、柴油）"></option>
           <option value="hybrid" data-ui="On-sale hybrids and plug-ins|在售混动（含轻混、插混）"></option>
           <option value="sale" data-ui="All on-sale variants|全部在售"></option>
+          <option value="recent" data-ui="All recent variants|近三年全部车型"></option>
           <option value="matches" data-ui="Current results|当前匹配"></option>
         </select>
         <input type="search" id="coverageSearch" aria-label="Find a parameter · 查找参数" placeholder="Find a parameter · 查找参数">
         <label><input type="checkbox" id="coverageAll"> <span data-ui="All parameters|全部参数"></span></label>
       </div>
+      <details id="focusReview">
+        <summary data-ui="Review drag, parking surveillance, City NOA and phone keys|查看风阻、哨兵、城市 NOA 和手机钥匙的核验明细"></summary>
+        <p data-ui="Select a field to see the evidence for each version. City NOA includes eligible subscriptions. Phone keys and Sentry Mode must be standard. This list does not change your filters.|选择参数可查看各版本的核验结果。城市 NOA 接受可开通的订阅，手机钥匙和哨兵模式要求标配。查看明细不会修改筛选条件。"></p>
+        <div id="focusChoices"></div>
+        <div class="coverage-controls">
+          <select id="focusFilter" aria-label="Evidence status · 核验状态"></select>
+          <input id="focusSearch" type="search" aria-label="Find a version · 搜索车型版本">
+          <span id="focusTotal" role="status"></span>
+        </div>
+        <div id="focusRows"></div>
+        <button class="link-button" id="moreFocus" data-ui="Show more versions|显示更多版本"></button>
+      </details>
       <p data-ui="Each default is checked separately. A confirmed absence is known. Matched AU grades count towards the supplying portal. Overseas-only values remain missing. Sources may overlap.|逐项判断是否达到默认要求。明确未配备也计为已知。同款关联计入提供参数的澳洲来源。仅海外有值仍算缺失。各来源可重叠。"></p>
       <div class="coverage-scroll"><table id="coverageTable"></table></div>
     </details>
