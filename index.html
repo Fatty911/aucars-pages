@@ -6,9 +6,9 @@
   <title>AU Cars · Australian car specs and registrations · 澳洲汽车参数与登记</title>
   <meta name="description" content="Compare Australian car dimensions, engines, economy, comfort and driver assistance across petrol, diesel, hybrid and electric cars. 澳洲汽车参数与配置筛选。">
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=17">
-  <script defer src="app.js?v=18"></script>
-  <meta name="au-catalogue" content="20261217T021740Z 6273999 8c54696f802e5e6971a5f5ba04ea5ba58a3c7a076d3918e369e96a1b751add7d">
+  <link rel="stylesheet" href="styles.css?v=19">
+  <script defer src="app.js?v=19"></script>
+  <meta name="au-catalogue" content="20261217T021740Z 6290110 06adbd5e011f7574845a2346c8abec936e30f286a0a928c7bf23d907d4887a95">
 </head>
 <body>
 <div class="app-shell">
@@ -40,7 +40,7 @@
     </div>
   </header>
   <main class="workspace mode-center" id="workspace" hidden>
-    <section class="summary-strip" id="summary" aria-label="Overview · 数据概览"></section>
+    <section class="summary-strip" id="summary" tabindex="0" aria-label="Overview · 数据概览"></section>
     <div id="factStats">
       <span id="status" role="status"></span>
       <span id="auditStats"></span>
@@ -61,33 +61,27 @@
       <p data-ui="Each default is checked separately. Explicit absences count as known. Overseas-only reports are part of the missing total. Sources can overlap.|逐项判断是否达到默认要求。明确未配备也计为已知，仅海外有值计入澳版缺失。不同来源的覆盖可重叠。"></p>
       <div class="coverage-scroll"><table id="coverageTable"></table></div>
     </details>
-    <section id="evidence" hidden aria-label="Missing specifications · 缺失参数"></section>
     <section id="comparison" hidden aria-labelledby="comparison-title">
       <h2 id="comparison-title" data-ui="Selected variants|已选车型"></h2>
       <a hidden id="urbanCompare" target="_blank" rel="noopener noreferrer" data-ui="Compare these models on AI.Cars|在 AI.Cars 对比这些车系"></a>
       <div class="scroll"><table id="compare-table" aria-labelledby="comparison-title"></table></div>
     </section>
     <section class="center-region" id="filterCenter">
-      <div class="center-hero" id="centerHero">
-        <div>
-          <span class="eyebrow" id="eyebrow"></span>
-          <h2 id="heading"></h2>
-          <p id="intro"></p>
-        </div>
-        <div class="center-count"><strong id="centerVisibleCount"></strong><span data-ui="Matching models|匹配车系"></span></div>
-      </div>
       <div class="center-filters">
         <section id="coreConditionSection">
           <div class="center-section-header">
             <h3 data-ui="Core filters|核心条件"></h3>
             <small id="coreNote"></small>
-            <button class="link-button" id="clearAllFilters" data-ui="Clear all filters|清空全部条件"></button>
+            <div class="center-section-actions">
+              <button class="link-button" id="clearAllFilters" data-ui="Clear all filters|清空全部条件"></button>
+            </div>
           </div>
           <div class="center-condition-list" id="coreConditionList"></div>
         </section>
-        <section>
+        <section id="commonConditionSection">
           <div class="center-section-header">
             <h3 id="commonHeading" data-ui="Common filters|常见条件"></h3>
+            <small id="commonNote"></small>
             <div class="center-section-actions">
               <button class="text-button" id="clearCoreFilters" data-ui="Clear common &amp; field filters|清空常见和字段条件"></button>
               <button class="text-button" id="restoreCoreDefaults" data-ui="Reset common filters|恢复常见条件默认值"></button>
@@ -112,6 +106,18 @@
         <button id="mobileRestoreDefaults" data-ui="Reset|恢复默认"></button>
         <button id="mobileViewResults" aria-controls="cardList"></button>
       </div>
+      <div class="center-hero" id="centerHero">
+        <div class="result-intro">
+          <span class="eyebrow" id="eyebrow"></span>
+          <h2 id="heading"></h2>
+          <p id="intro"></p>
+        </div>
+        <div class="center-count" aria-live="polite">
+          <span><strong id="centerVariantCount"></strong> <span data-ui="Variants|款"></span></span>
+          <span><strong id="centerVisibleCount"></strong> <span data-ui="Models|个车系"></span></span>
+        </div>
+      </div>
+      <section id="evidence" hidden aria-label="Missing specifications · 缺失参数"></section>
       <div class="card-toolbar" id="cardToolbar"><label for="cardSortSelect" data-ui="Card order|卡片排序"></label><select id="cardSortSelect"></select></div>
       <div class="card-list" id="cardList" tabindex="-1"></div>
       <div class="center-actions" id="centerActions"><button class="text-button" id="loadMoreCards" data-ui="Load more|加载更多"></button></div>

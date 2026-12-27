@@ -279,7 +279,191 @@ const CarsCore = (() => {
     return values.length > 0 && values.every(value => choices.includes(value));
   }
 
+  // Neutral roles shared by the catalogues. Consumers supply the one
+  // market-specific exclusion and map control IDs to their own data fields.
+  function filterLayout(brandExclusion, localKey = id => id) {
+    const order = ['remote_start', brandExclusion, 'bluetooth_key', 'auto_headlight',
+      'tire_pressure_display', 'bev_heat_pump', 'rain_sensor_wiper'].map(localKey);
+    const pinned = new Set(order);
+    if (pinned.size !== order.length || order.some(id => typeof id !== 'string' || !id)) {
+      throw new TypeError('Missing or duplicate core filter');
+    }
+    function resetCommon(current, defaults = {}, keep = () => true) {
+      // An unchecked core option stays unchecked, even if enabled by default.
+      return Object.fromEntries([
+        ...Object.entries(defaults).filter(([key]) => !pinned.has(key)),
+        ...Object.entries(current).filter(([key, rule]) => pinned.has(key) && keep(rule, key))
+      ]);
+    }
+    function commonGroups(categories, ids) {
+      const available = new Set(ids);
+      const used = new Set();
+      return categories.map(group => ({...group, sections: (group.sections || []).map(section => ({
+        ...section, conditionIds: (section.conditionIds || []).filter(id => {
+          if (!available.has(id) || pinned.has(id) || used.has(id)) return false;
+          used.add(id);
+          return true;
+        })
+      })).filter(s => s.conditionIds.length)})).filter(group => group.sections.length);
+    }
+    return { order: Object.freeze(order), isCore: id => pinned.has(id), resetCommon, commonGroups };
+  }
+
+  // Section controls remain owned by the caller, including range units,
+  // localized labels, option policies and existing input listeners.
+  function renderFilterGroups(doc, target, categories, {
+    makeItem, mobile = false, active = '', count = () => 0,
+    caption = (el, group) => { el.textContent = group.label; },
+    railLabel = '', paneLabel = '', onTab
+  }) {
+    const add = (parent, tag, css) => {
+      const node = doc.createElement(tag);
+      node.className = css;
+      parent.appendChild(node);
+      return node;
+    };
+    target.textContent = '';
+    if (!categories.length) return '';
+    if (!categories.some(group => group.id === active)) active = categories[0].id;
+    let rail, pane = target;
+    if (mobile) {
+      const layout = add(target, 'div', 'mobile-filter-layout');
+      rail = add(layout, 'nav', 'major-category-rail');
+      rail.setAttribute('role', 'tablist');
+      rail.setAttribute('aria-label', railLabel);
+      pane = add(layout, 'div', 'minor-content-pane');
+      pane.setAttribute('aria-label', paneLabel);
+    }
+    for (const group of categories) {
+      const panel = add(pane, 'section', mobile ? 'mobile-category-panel' : 'condition-major-group');
+      if (mobile) {
+        const selected = active === group.id;
+        const tab = add(rail, 'button', 'major-category-button' + (selected ? ' active' : ''));
+        tab.type = 'button';
+        tab.id = 'mobile-category-tab-' + group.id;
+        tab.dataset.categoryId = panel.dataset.categoryId = group.id;
+        panel.id = 'mobile-category-pane-' + group.id;
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-controls', panel.id);
+        tab.setAttribute('aria-selected', String(selected));
+        panel.setAttribute('tabindex', '-1');
+        panel.setAttribute('role', 'tabpanel');
+        panel.setAttribute('aria-labelledby', tab.id);
+        panel.hidden = !selected;
+        caption(add(tab, 'span', 'major-category-label'), group);
+        const badge = add(tab, 'span', 'major-category-badge');
+        const n = count(group);
+        badge.textContent = String(n);
+        badge.hidden = !n;
+        badge.keys = group.sections.flatMap(section => section.conditionIds);
+        if (onTab) tab.addEventListener('click', () => onTab(group.id, panel));
+      }
+      caption(add(panel, 'h3', mobile ? 'mobile-category-title' : ''), group);
+      for (const section of group.sections) {
+        const box = add(panel, mobile ? 'section' : 'div', mobile ? 'mobile-minor-section' : 'condition-minor-group');
+        const heading = add(box, 'h4', mobile ? 'mobile-minor-title' : '');
+        caption(heading, section);
+        if (mobile) {
+          heading.id = 'mobile-minor-title-' + group.id + '-' + section.id;
+          box.setAttribute('aria-labelledby', heading.id);
+        }
+        const list = mobile ? add(box, 'div', 'mobile-option-grid') : box;
+        for (const id of section.conditionIds) {
+          const item = makeItem(id);
+          if (item) list.appendChild(item);
+        }
+      }
+    }
+    return active;
+  }
+
+  // One opt-in, offline visual layer. Base styles and market-only panels
+  // still work if the host is a static renderer without a browser head.
+  function mountCatalogue(doc) {
+    const shell = doc.querySelector?.('.app-shell');
+    if (!shell || !doc.head || shell.dataset.catalogueLayout) return;
+    const sheet = doc.createElement('style');
+    sheet.id = 'catalogue-layout';
+    sheet.textContent = `
+[data-catalogue-layout] {
+  --accent:#087f8c; --accent-strong:#045f69; --accent-soft:#e5f5f7;
+  --surface:#fff; --surface-soft:#f1f5f7; --border:#dbe3e8; --radius:8px;
+  --text:#172026; --muted:#65727c; --catalogue-gap:8px;
+}
+[data-catalogue-layout] .topbar { align-items:center; gap:12px; border-bottom:1px solid var(--border); }
+[data-catalogue-layout] .toolbar { align-items:center; gap:6px; }
+[data-catalogue-layout] .toolbar button { border-radius:6px; }
+[data-catalogue-layout] .summary-strip { grid-column:1/-1; border-radius:var(--radius); }
+[data-catalogue-layout] .summary-label { font-weight:600; }
+[data-catalogue-layout] .center-filters { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
+[data-catalogue-layout] .center-filters > section,
+[data-catalogue-layout] .center-hero, [data-catalogue-layout] .series-card,
+[data-catalogue-layout] .custom-sort-panel, [data-catalogue-layout] .side-panel > section {
+  min-width:0; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius);
+}
+[data-catalogue-layout] .center-section-header,
+[data-catalogue-layout] .center-section-actions {
+  display:flex; flex-wrap:wrap; gap:var(--catalogue-gap); align-items:center;
+}
+[data-catalogue-layout] .center-section-header { justify-content:flex-start; margin-bottom:8px; }
+[data-catalogue-layout] .center-section-header h3 { font-size:14px; margin:0; }
+[data-catalogue-layout] .center-section-header > small { color:var(--muted); font-size:12px; }
+[data-catalogue-layout] .center-section-actions { margin-left:auto; }
+[data-catalogue-layout] #coreConditionList { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+[data-catalogue-layout] #coreConditionList .center-condition-item { display:inline-flex; margin:0; }
+[data-catalogue-layout] #coreConditionList .center-condition-item > :is(label,button) {
+  display:inline-flex; align-items:center; gap:6px; padding:5px 10px; min-height:32px;
+  font-size:13px; font-weight:600; border:1px solid var(--border); border-radius:8px;
+  color:var(--text); background:var(--surface); cursor:pointer;
+}
+[data-catalogue-layout] #coreConditionList label:has(input:checked),
+[data-catalogue-layout] #coreConditionList button[aria-pressed="true"] {
+  background:var(--accent-soft); border-color:var(--accent); color:var(--accent-strong);
+}
+[data-catalogue-layout] .selected-tags-bar { display:flex; gap:8px; align-items:flex-start; justify-content:space-between; }
+[data-catalogue-layout] .selected-tags { min-width:0; flex-wrap:wrap; }
+[data-catalogue-layout] .card-toolbar { gap:8px; align-items:center; }
+[data-catalogue-layout] .card-list { gap:var(--catalogue-gap); }
+[data-catalogue-layout] .series-card-toggle h3 { font-size:16px; margin:0 0 3px; }
+[data-catalogue-layout] .table-filter-range { display:flex; gap:4px; }
+[data-catalogue-layout] .table-filter-range > input { min-width:0; flex:1; }
+[data-catalogue-layout] #tableBody td.cell-selected { background:#d6f3ef; box-shadow:inset 0 0 0 1px #36998d; }
+[data-catalogue-layout] .pager { gap:6px; flex-wrap:wrap; }
+[data-catalogue-layout] .side-panel h2 { font-size:14px; }
+@media (min-width:721px) {
+  [data-catalogue-layout] .center-filters > section { padding:9px 12px; margin-bottom:0; }
+  [data-catalogue-layout] #centerConditionList { column-width:265px; column-gap:10px; font-size:12px; }
+  [data-catalogue-layout] #centerConditionList > .condition-major-group { break-inside:avoid-column; }
+  [data-catalogue-layout] #centerConditionList .center-condition-item { font-size:12px; gap:4px; margin:0 4px 4px 0; }
+  [data-catalogue-layout] #centerConditionList .center-condition-item > label { padding:3px 6px; min-height:28px; }
+  [data-catalogue-layout] #centerConditionList .center-range-inputs input { width:64px; min-height:28px; padding:3px 4px; }
+  [data-catalogue-layout] .center-hero { padding:10px 12px; margin:6px 0; }
+}
+@media (max-width:720px) {
+  [data-catalogue-layout] #coreConditionList { padding:0 10px 10px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  [data-catalogue-layout] #coreConditionList .center-condition-item > :is(label,button) {
+    min-height:44px; width:100%; white-space:normal; text-align:left; padding:5px 7px; overflow-wrap:anywhere;
+  }
+  [data-catalogue-layout] .center-section-actions { margin-left:0; }
+  [data-catalogue-layout] .center-section-actions button { min-height:44px; white-space:normal; }
+  [data-catalogue-layout] .mobile-filter-layout { display:grid; grid-template-columns:minmax(82px,27%) minmax(0,1fr); }
+  [data-catalogue-layout] .mobile-category-panel[hidden] { display:none; }
+  [data-catalogue-layout] .major-category-button { min-height:44px; }
+  [data-catalogue-layout] .minor-content-pane { min-width:0; }
+  [data-catalogue-layout] .center-filters { order:2; }
+  [data-catalogue-layout] .selected-tags-bar { order:3; }
+  [data-catalogue-layout] .center-hero { order:4; }
+  [data-catalogue-layout] .card-toolbar { order:5; }
+  [data-catalogue-layout] .card-list { order:6; }
+  [data-catalogue-layout] .center-actions { order:7; }
+}
+`;
+    doc.head.appendChild(sheet);
+    shell.dataset.catalogueLayout = 'shared';
+  }
+
   return {
+    filterLayout, renderFilterGroups, mountCatalogue,
     groupEvidence, hasConflict, resolveAvailability, uniqueIndex, withinBounds, assessConditions, partitionMatches,
     subsetCounts, populatedFields, countReportedFields, compareByValue, groupRows, sortRows,
     splitEnumList, enumMembers, enumSetKey, matchesEnum, matchesAllChoices,
@@ -861,7 +1045,7 @@ const definitions = [
   ['cabin_camera',8,'Cabin safety camera','车内安全摄像头'],
   ['sunroof',9,'Sunroof','天窗'],
   ['heated_mirror',9,'Heated mirrors','后视镜加热'],
-  ['remote_start',9,'Remote engine start','远程启动发动机'],
+  ['remote_start',9,'Remote start','远程启动'],
   ['passenger_electric',10,'Power passenger seat','副驾电动调节'],
   ['rear_climate',10,'Rear climate control','后排独立空调'],
   ['sun_blinds',10,'Rear sunshades','后排遮阳帘'],
@@ -978,7 +1162,6 @@ const definitions = [
   ['source',5,'Data source','数据来源'], ['sources',5,'Source count','参数来源数',1]
 ].map(([key,group,en,zh,number]) => ({key,group,en,zh,number:!!number}));
 const byKey = Object.fromEntries(definitions.map(f => [f.key, f]));
-const fixedKeys = new Set(['remote_start','phone_key','auto_lights','pressure_display','bev_heat_pump','rain_sensor']);
 const exclusions = {
   exclude_make:{en:'Exclude makes',zh:'排除品牌',field:'make'},
   exclude_rear:{en:'Exclude rear torsion beam',zh:'排除后悬架扭力梁',field:'rear_axle'}
@@ -1012,6 +1195,8 @@ const coreRules = [
   ['bev_heat_pump','bev_heat_pump',2]
 ].map(([id,key,section,kind='feature',values,enabled=true]) => ({id,key,section,kind,values,enabled}));
 const coreByKey = new Map(coreRules.map(c => [c.key,c]));
+const filterLayout=CarsCore.filterLayout('exclude_make',id=>
+  id==='exclude_make' ? id : coreRules.find(c=>c.id===id)?.key);
 
 function coreRule(c) {
   if (c.key==='city_noa') return {op:'any',values:['Standard','Optional','AU subscription (HW4 + OTA)'],core:true};
@@ -1452,9 +1637,7 @@ function clearFilters() {
   redraw();
 }
 function commonFilters(current,defaults={}) {
-  const pinned=k=>fixedKeys.has(k) || Object.hasOwn(exclusions,k);
-  return Object.fromEntries([...Object.entries(defaults).filter(([k])=>!pinned(k)),
-    ...Object.entries(current).filter(([k,r])=>pinned(k) && r.core)]);
+  return filterLayout.resetCommon(current,defaults,rule=>!!rule.core);
 }
 function setCommon(reset) {
   relaxationHistory=[];
@@ -1502,8 +1685,9 @@ function conditionOptions() {
 }
 function conditionItem(key) {
   const f = byKey[key];
-  const c = coreByKey.get(key) || {kind:f.number?'range':'choice'};
+  const c = coreByKey.get(key) || {kind:key==='exclude_rear'?'feature':f.number?'range':'choice'};
   const item = part('div','center-condition-item');
+  item.dataset.conditionId=c.id || key;
   item.dataset.conditionType = c.kind;
   if (c.kind === 'choice') {
     const block = part('div','center-choice-options');
@@ -1529,77 +1713,57 @@ function conditionItem(key) {
   const toggle = element('input');
   toggle.type = 'checkbox';
   toggle.dataset.condition = key;
-  toggle.onchange = () => update(key,toggle.checked ? (key === 'total' ? {op:'range',min:'1',max:''} : coreRule(c)) : null);
+  toggle.onchange = () => update(key,toggle.checked ? (key === 'total' ? {op:'range',min:'1',max:''}
+    : key==='exclude_rear' ? {core:true,op:'any',values:['Torsion beam']} : coreRule(c)) : null);
   const caption = part('label',c.kind==='range'?'center-range-label':'');
   caption.append(toggle,bi('span',f.en,f.zh));
   item.append(caption);
   if (c.kind==='range') bindRange(item,f,view==='specs');
   return item;
 }
+function coreItem(key) {
+  if (key!=='exclude_make') return conditionItem(key);
+  const wrap=part('div','center-condition-item');
+  wrap.dataset.conditionId=key;
+  const button=action('text-button',exclusions[key].en,exclusions[key].zh,()=>
+    openChoices({...byKey.make,en:exclusions[key].en,zh:exclusions[key].zh},
+      button,state.filters[key]?.values||[],values=>update(key,values.length?{core:true,op:'any',values}:null)));
+  button.id='excludeMakes';
+  wrap.append(button);
+  return wrap;
+}
+function commonCategories() {
+  const categories=conditionOptions().map(([id,en,zh,parts])=>({id,en,zh,
+    sections:parts.map(([sub,e,z,keys])=>({id:sub,en:e,zh:z,conditionIds:keys}))
+  }));
+  if (view==='fleet') return categories;
+  const chassis=categories.find(c=>c.sections.some(s=>s.conditionIds.includes('turn_radius_m')));
+  if (chassis) chassis.sections.push({id:'rear-suspension',en:'Rear suspension',zh:'后悬挂',conditionIds:['exclude_rear']});
+  return filterLayout.commonGroups(categories,[...coreByKey.keys(),'exclude_rear']);
+}
 function renderCenterFilters() {
-  const container = $('#centerConditionList');
-  container.replaceChildren();
-  const fixed=$('#coreConditionList');
+  const container=$('#centerConditionList'), fixed=$('#coreConditionList');
   $('#coreConditionSection').hidden=view==='fleet';
   $('#modelPicker').hidden=$('#sideModelPicker').hidden=view==='fleet';
   if (view==='fleet') ui('commonHeading','Registration filters','登记筛选');
   fixed.replaceChildren();
-  if (view!=='fleet') {
-    fixed.append(...Array.from(fixedKeys,conditionItem));
-    const rear=element('label'), toggle=element('input');
-    toggle.type='checkbox';toggle.dataset.condition='exclude_rear';
-    toggle.onchange=()=>update('exclude_rear',toggle.checked ? {core:true,op:'any',values:['Torsion beam']} : null);
-    rear.append(toggle,bi('span',exclusions.exclude_rear.en,exclusions.exclude_rear.zh));
-    const make=action('text-button',exclusions.exclude_make.en,exclusions.exclude_make.zh,()=>
-      openChoices({...byKey.make,en:exclusions.exclude_make.en,zh:exclusions.exclude_make.zh},
-        make,state.filters.exclude_make?.values||[],values=>update('exclude_make',values.length?{core:true,op:'any',values}:null)));
-    fixed.append(rear,make);
-  }
-  const cats = conditionOptions().map(([id,en,zh,parts])=>[id,en,zh,
-    parts.map(([sub,e,z,keys])=>[sub,e,z,keys.filter(k=>!fixedKeys.has(k))]).filter(p=>p[3].length)
-  ]).filter(c=>c[3].length);
-  const compact = mobile.matches;
-  let pane = container;
-  if (!cats.some(([id])=>id===activeCategory)) activeCategory = cats[0][0];
-  if (compact) {
-    const layout = part('div','mobile-filter-layout');
-    const rail = part('nav','major-category-rail');
-    rail.setAttribute('aria-label',plain('Categories','筛选分类'));
-    for (const [id,en,zh,sections] of cats) {
-      const ctl = action('major-category-button','','',()=>{
-        activeCategory = id;
-        renderCenterFilters();
-        syncConditions();
-        $('#mobile-panel').focus({preventScroll:true});
-      });
-      ctl.setAttribute('aria-controls','mobile-panel');
-      segment(ctl,id===activeCategory);
-      const badge = part('span','major-category-badge');
-      badge.keys = sections.flatMap(p=>p[3]);
-      ctl.append(part('span','major-category-label',en,zh),badge);
-      rail.append(ctl);
+  if (view!=='fleet') fixed.append(...filterLayout.order.map(coreItem));
+  activeCategory=CarsCore.renderFilterGroups(document,container,commonCategories(),{
+    makeItem:conditionItem, mobile:mobile.matches, active:activeCategory,
+    caption:(el,item)=>label(el,item.en,item.zh),
+    railLabel:plain('Categories','筛选大类'),paneLabel:plain('Filters','筛选具体条件'),
+    onTab:(id,panel)=>{
+      activeCategory=id;
+      for (const tab of container.querySelectorAll('.major-category-button')) {
+        const selected=tab.dataset.categoryId===id;
+        tab.setAttribute('aria-selected',String(selected));
+        tab.classList.toggle('active',selected);
+      }
+      for (const item of container.querySelectorAll('.mobile-category-panel')) item.hidden=item!==panel;
+      panel.parentNode.scrollTop=0;
+      panel.focus({preventScroll:true});
     }
-    pane = part('div','minor-content-pane');
-    layout.append(rail,pane);
-    container.append(layout);
-  }
-  for (const [id,en,zh,sections] of cats) {
-    if (compact && activeCategory!==id) continue;
-    const category = part('section',compact?'mobile-category-panel':'condition-major-group');
-    if (compact) {
-      category.id = 'mobile-panel';
-      category.tabIndex = -1;
-    }
-    category.append(part('h3',compact?'mobile-category-title':'',en,zh));
-    for (const [,e,z,keys] of sections) {
-      const minor = part('div',compact?'mobile-minor-section':'condition-minor-group');
-      const children = part('div',compact?'mobile-option-grid':'condition-options');
-      children.append(...keys.map(conditionItem));
-      minor.append(part('h4',compact?'mobile-minor-title':'',e,z),children);
-      category.append(minor);
-    }
-    pane.append(category);
-  }
+  });
 }
 function syncConditions() {
   for (const el of document.querySelectorAll('[data-choice]')) el.checked = state.filters[el.dataset.choice]?.values?.includes(el.choiceValue)||false;
@@ -1621,9 +1785,20 @@ function syncConditions() {
   const advanced = chosen.filter(([k,r])=>!r.core);
   $('#activeFilters').replaceChildren(...advanced.map(([key,r])=>tag(key,r)));
   $('#clearFieldFilters').hidden = !advanced.length;
-  const n = chosen.filter(([,r])=>r.core).length;
-  const total=coreRules.length+Object.keys(exclusions).length;
-  ui('coreNote',n+' / '+total+' active · standard equipment unless specified','全部已启用 '+n+' / '+total+' 项，未注明时要求标配');
+  const n=chosen.filter(([key,r])=>r.core && filterLayout.isCore(key)).length;
+  const common=chosen.filter(([key,r])=>r.core && !filterLayout.isCore(key)).length;
+  const total=coreRules.length+Object.keys(exclusions).length-filterLayout.order.length;
+  ui('coreNote',n+' / '+filterLayout.order.length+' active · standard unless specified',
+    '已启用 '+n+' / '+filterLayout.order.length+' 项，未注明时要求标配');
+  $('#commonNote').hidden=view==='fleet';
+  ui('commonNote',common+' / '+total+' active', '已启用 '+common+' / '+total+' 项');
+  const make=$('#excludeMakes');
+  if (make) {
+    const count=state.filters.exclude_make?.values?.length || 0;
+    make.setAttribute('aria-pressed',String(count>0));
+    const suffix=count?' ('+count+')':'';
+    label(make,exclusions.exclude_make.en+suffix,exclusions.exclude_make.zh+suffix);
+  }
   segment($('#saleScopeOnSale'),state.saleScope==='onSale');
   segment($('#saleScopeAll'),state.saleScope==='all');
 }
@@ -3097,6 +3272,7 @@ function overview(columns) {
   }
   $('#summary').replaceChildren(...cells);
   $('#centerVisibleCount').textContent=fmt(modelGroups.length);
+  $('#centerVariantCount').textContent=fmt(matches.length);
   if (modelGroups.length) ui('mobileViewResults','View '+modelGroups.length+' models','查看 '+modelGroups.length+' 个车系');
   else if (basicResultCount) ui('mobileViewResults','Use power, MSRP & range ('+basicResultCount+')','只筛动力、指导价和续航（'+basicResultCount+' 款）');
   else if (!$('#evidence').hidden) ui('mobileViewResults','View missing specs','查看缺项');
@@ -3260,6 +3436,7 @@ function switchView(next) {
   startOver();redraw();
 }
 function setup(catalogue) {
+  CarsCore.mountCatalogue(document);
   data=catalogue;
   $('#fieldCoverage').ontoggle=showCoverage;
   $('#coverageScope').onchange=$('#coverageAll').onchange=$('#coverageSearch').oninput=showCoverage;
