@@ -6,9 +6,9 @@
   <title>AU Cars · Australian car specs and registrations · 澳洲汽车参数与登记</title>
   <meta name="description" content="Compare Australian car dimensions, engines, economy, comfort and driver assistance across petrol, diesel, hybrid and electric cars. 澳洲汽车参数与配置筛选。">
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=16">
-  <script defer src="app.js?v=16"></script>
-  <meta name="au-catalogue" content="20261217T021740Z 5724734 0409209e8442a33f67849fe4436e1d86b05752e9d8034e33f469c3f5e58cfee7">
+  <link rel="stylesheet" href="styles.css?v=17">
+  <script defer src="app.js?v=17"></script>
+  <meta name="au-catalogue" content="20261217T021740Z 6268477 30036428e0ee0460088781fa5a8389dbd2e90a6df0f85a701dbb46b1bbf859a2">
 </head>
 <body>
 <div class="app-shell">
@@ -47,6 +47,20 @@
       <button class="link-button" id="clear" data-ui="Clear comparison|清空对比" hidden></button>
       <a href="#sources" data-ui="Sources|数据来源"></a>
     </div>
+    <details id="fieldCoverage">
+      <summary data-ui="Coverage of the 20 default filters|默认 20 项的参数覆盖率"></summary>
+      <div class="coverage-controls">
+        <select id="coverageScope" aria-label="Coverage scope · 统计范围">
+          <option value="bev" data-ui="On-sale battery EVs|在售纯电"></option>
+          <option value="sale" data-ui="All on-sale variants|全部在售"></option>
+          <option value="matches" data-ui="Current results|当前匹配"></option>
+        </select>
+        <input type="search" id="coverageSearch" aria-label="Find a parameter · 查找参数" placeholder="Find a parameter · 查找参数">
+        <label><input type="checkbox" id="coverageAll"> <span data-ui="All parameters|全部参数"></span></label>
+      </div>
+      <p data-ui="Each default is checked separately. Explicit absences count as known. Overseas-only reports are part of the missing total. Sources can overlap.|逐项判断是否达到默认要求。明确未配备也计为已知，仅海外有值计入澳版缺失。不同来源的覆盖可重叠。"></p>
+      <div class="coverage-scroll"><table id="coverageTable"></table></div>
+    </details>
     <section id="evidence" hidden aria-label="Missing specifications · 缺失参数"></section>
     <section id="comparison" hidden aria-labelledby="comparison-title">
       <h2 id="comparison-title" data-ui="Selected variants|已选车型"></h2>

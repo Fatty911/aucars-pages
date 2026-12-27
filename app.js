@@ -624,7 +624,9 @@ function currentManufacturer(o,today=evidenceDay) {
 function localFacts(row) {
   const verified=(row.manufacturer_evidence||[]).filter(o=>currentManufacturer(o));
   const local=localVariant(row).observations || [];
-  return verified.length ? local.concat(verified) : local;
+  const linked=(row.default_evidence||[]).filter(o=>o.peer_id && o.peer_id!==row.id && o.market==='AU' &&
+    ['carexpert','carsales'].includes(o.source) && !local.some(v=>v.source===o.source));
+  return verified.length||linked.length ? local.concat(linked,verified) : local;
 }
 function reviewCatalogue(catalogue,today=urbanToday()) {
   evidenceDay=today;
@@ -725,6 +727,9 @@ const priceTypes = {
 };
 function words(key, value) {
   const en = String(value);
+  if (key==='ancap_status') return [en,en==='Unrated'?'未评级':'有评估报告'];
+  if (key==='ancap_result') return [en,en.replace(/ stars$/, ' 星')];
+  if (key==='ancap_scope' && en==='All variants') return [en,'全部版本'];
   if (urbanFields.has(key) && Object.hasOwn(urbanLabels,en)) return [en,urbanLabels[en]];
   if (key==='noa_monthly') return [aud.format(value)+'/month',aud.format(value)+'/月'];
   if (key === 'make') return [en, brands[en.toUpperCase()]];
@@ -786,6 +791,15 @@ const groups = [
   ['Exterior & access','外观与进出'], ['Seats & climate','座椅与空调'], ['Cabin technology','座舱与多媒体']
 ];
 const definitions = [
+  ['paint_colours',9,'Exterior colours','车漆颜色'],
+  ['paint_fees',1,'Paint surcharges (AUD)','车漆加价（澳元）'],
+  ['boot_method',6,'Boot measurement method','行李厢测量标准'],
+  ['large_screen',11,'Large screen (CarFitt classification)','大屏（CarFitt 分类）'],
+  ['sales_region_note',1,'Regional sales restrictions','地区销售限制'],
+  ['ancap_status',4,'ANCAP report status','ANCAP 报告状态'],
+  ['ancap_scope',4,'ANCAP applicability','ANCAP 适用版本'],
+  ['ancap_period',4,'ANCAP build dates / expiry','ANCAP 生产起始月及评级到期月'],
+  ['ancap_result',4,'All-variant ANCAP report (year and stars)','ANCAP 全系报告（年份及星级）'],
   ['vehicle_warranty',1,'Vehicle warranty','整车保修'],
   ['battery_warranty',1,'Battery warranty','电池保修'],
   ['parking_brake',7,'Electronic parking brake','电子驻车制动'],
@@ -862,6 +876,7 @@ const definitions = [
   ['boot_five_l',6,'Boot, five seats up (L)','五座状态行李厢（升）',1],
   ['tare_kg',6,'Tare (kg)','空车质量（千克）',1],
   ['kerb_kg',6,'Kerb weight (kg)','整备质量（千克）',1],
+  ['min_kerb_kg',6,'Min kerb weight (kg)','最小整备质量（千克）',1],
   ['max_kerb_kg',6,'Max kerb weight (kg)','最大整备质量（千克）',1],
   ['gvm_kg',6,'Gross vehicle mass (kg)','最大允许总质量（千克）',1],
   ['braked_kg',6,'Braked towing (kg)','带制动拖挂（千克）',1],
@@ -1104,6 +1119,7 @@ function entries(row, key, catalogue, observations=localFacts(row)) {
     if (key === 'msrp') return s.price_basis === 'msrp_excl_on_roads' ? s.price_aud : [];
     if (key === 'drive') return ['drive_away','drive_away_estimate'].includes(s.price_basis) ? s.price_aud : [];
     if (key === 'key_types') return keyMembers(s.key_types);
+    if (key === 'paint_colours' || key === 'paint_fees') return s[key]?.split(' | ') || [];
     if (key === 'phone_key' && s.phone_key === undefined) {
       return keyMembers(s.key_types).some(v => /^(Bluetooth|UWB digital) key$/i.test(v)) ? 'Standard' : [];
     }
@@ -1254,6 +1270,7 @@ const hierarchy = [
   ['Basic information','基本信息',[
     ['Vehicle identity','车型身份','trim make model model_year grade body seats coverage count source sources'],
     ['Pricing','价格与销售','msrp drive price_basis price_location ex_lct_aud service_5yr_aud da_nsw da_vic da_qld da_wa da_sa da_tas da_act da_nt'],
+    ['Paint & availability','车漆与地区','paint_colours paint_fees sales_region_note'],
     ['Warranty','保修条件','vehicle_warranty battery_warranty']]],
   ['Powertrain','动力参数',[
     ['Acceleration','加速性能','accel_s'],['Range','续航里程','range_km test_cycle'],
@@ -1266,12 +1283,12 @@ const hierarchy = [
     ['Intelligent driving','智能驾驶','city_noa noa_status noa_system noa_monthly noa_sources noa_ai adaptive_cruise lane_keep lane_follow blind_assist blind_detect speed_assist fatigue_alert cabin_camera'],
     ['Safety & braking','安全与制动辅助','sentry pressure_display tpms pedestrian_aeb aeb abs esc multi_brake rear_cross reverse_brake exit_warning child_lock isofix front_airbags side_airbags curtain centre_airbag knee_airbag'],
     ['Parking','泊车辅助','parking_sensors side_sensors around_camera blind_camera rear_camera remote_park connected_camera event_camera'],
-    ['Crash testing','碰撞测试','rating stars rating_year van_score safety']]],
+    ['Crash testing','碰撞测试','rating stars rating_year van_score safety ancap_status ancap_scope ancap_period ancap_result']]],
   ['Exterior & security','外部/防盗',[
     ['Remote access','远程 / 钥匙','remote_start remote_climate app_control phone_key mobile_key smart_key remote_lock keyless_entry key_types'],
-    ['Body & equipment','车身与外部配置','length_mm height_mm kerb_kg drag_cd width_mm wheelbase_mm clearance_mm tare_kg max_kerb_kg reported_mass_kg gvm_kg braked_kg unbraked_kg powered_boot sliding_doors sunroof roof_glass']]],
+    ['Body & equipment','车身与外部配置','length_mm height_mm kerb_kg drag_cd width_mm wheelbase_mm clearance_mm tare_kg min_kerb_kg max_kerb_kg reported_mass_kg gvm_kg braked_kg unbraked_kg powered_boot sliding_doors sunroof roof_glass']]],
   ['Seats','座椅',[
-    ['Seat memory','座椅记忆','driver_memory'],['Seats & space','座椅与空间','flat_front driver_electric passenger_electric power_seat heated_seats ventilated_seats massage_seats heated_front heated_rear cooled_front boot_l boot_five_l boot_folded_l']]],
+    ['Seat memory','座椅记忆','driver_memory'],['Seats & space','座椅与空间','flat_front driver_electric passenger_electric power_seat heated_seats ventilated_seats massage_seats heated_front heated_rear cooled_front boot_l boot_five_l boot_folded_l boot_method']]],
   ['Lighting','灯光',[['Exterior lights','灯光功能','auto_lights high_beam day_lights led_headlights fog_led']]],
   ['Glass & mirrors','玻璃/视镜',[
     ['Mirrors','后视镜','mirror_memory heated_mirror'],['Wipers','雨刷','rain_sensor'],['Glazing','车窗','privacy_glass sun_blinds']]],
@@ -1280,7 +1297,7 @@ const hierarchy = [
     ['Wheels & tyres','车轮与轮胎','tyre_mm profile_pct wheel_in']]],
   ['Interior & comfort','内饰与舒适',[
     ['Climate control','空调与空气','bev_heat_pump dual_climate rear_climate rear_vents heated_wheel'],
-    ['Cabin & media','座舱与多媒体','hud wireless_charging carplay android dab connected_services apple_carplay android_auto premium_audio navigation speakers']]],
+    ['Cabin & media','座舱与多媒体','hud wireless_charging carplay android dab connected_services apple_carplay android_auto premium_audio navigation speakers large_screen']]],
   ['Registrations','在册车辆',[
     ['Fleet composition','登记统计','built fuels registrations total']]]
 ];
@@ -2475,6 +2492,10 @@ function evidence(catalogue, obs) {
   return {name:source?.name || obs.name || obs.source, url:publicLink(obs.url) || publicLink(source?.url)};
 }
 function supplier(obs,field) {
+  if (obs.source==='carfitt' && field.startsWith('ancap_') &&
+      obs.ancap_report_url?.startsWith('https://www.ancap.com.au/safety-ratings/')) {
+    return linkFor(plain('ANCAP report','ANCAP 报告'),obs.ancap_report_url);
+  }
   const url=obs.references?.[obs.ref_index?.[field]];
   if (obs.source==='bevdir' && typeof url==='string' && url.startsWith('https://')) {
     return linkFor(plain('Manufacturer','车厂原始资料'),url);
@@ -2583,10 +2604,11 @@ function openSheet(variant) {
     const line=part('div','source-credit');
     line.append(linkFor(source.name,source.url));
     if (currentManufacturer(obs)) {
-      line.append(bi('span','Verified manufacturer evidence · until '+obs.valid_until,'厂家核实 · 有效至 '+obs.valid_until));
+      line.append(bi('span','Verified AU evidence · until '+obs.valid_until,'澳版核实 · 有效至 '+obs.valid_until));
       if (obs.scope) line.append(element('span',obs.scope));
     }
     if (obs.source_trim) line.append(element('span',[obs.source_year,obs.source_trim].filter(Boolean).join(' ')));
+    if (obs.peer_id) line.append(bi('span','Matched AU grade · default filters only','澳版同款关联 · 仅补默认条件'));
     if (obs.date) line.append(element('span',obs.date));
     if (obs.price_date) line.append(bi('span','Price date '+obs.price_date,'价格日期 '+obs.price_date));
     box.append(line);
@@ -2946,7 +2968,72 @@ function overviewStats(items, sourcesMap) {
     }),
   };
 }
+const coverageExclusions=new Set(['trim','make','model','model_year','registrations','built','fuels',
+  'total','count','coverage','sources','source','noa_sources','noa_ai']);
+function coverageRows(items,full=false) {
+  const initial=initialConditions();
+  const keys=full ? definitions.map(f=>f.key).filter(k=>!coverageExclusions.has(k)) : Object.keys(initial);
+  const counts=keys.map(key=>({key,total:0,known:0,met:0,reference:0,carexpert:0,carsales:0,carfitt:0,other:0,conflicts:0}));
+  for (const item of items) {
+    const row=item.row;
+    const reported=localFacts(row).filter(o=>Object.hasOwn(summarySourceLabels,o.source));
+    const extra=(row.manufacturer_evidence||[]).filter(o=>currentManufacturer(o));
+    const has=(o,k)=>k==='msrp' ? o.specs.price_basis==='msrp_excl_on_roads' && valid(o.specs.price_aud)
+      : k==='drive' ? ['drive_away','drive_away_estimate'].includes(o.specs.price_basis) && valid(o.specs.price_aud)
+      : k==='phone_key' ? valid(o.specs[k]) || keyMembers(o.specs.key_types).some(v=>/^(Bluetooth|UWB digital) key$/i.test(v))
+      : valid(o.specs[k]);
+    for (const stat of counts) {
+      const k=stat.key;
+      if (!applicable(item,k)) continue;
+      stat.total++;
+      if (!item.values[k]?.length) {
+        if ((row.reference_observations||[]).some(o=>has(o,k))) stat.reference++;
+        continue;
+      }
+      stat.known++;
+      if (initial[k] && assess(item,[[k,initial[k]]])) stat.met++;
+      if (item.audit?.[k]==='conflict') stat.conflicts++;
+      for (const o of reported) if (Object.hasOwn(summarySourceLabels,o.source) && has(o,k)) stat[o.source]++;
+      if (extra.some(o=>has(o,k)) || (urbanFields.has(k) && valid(row.urbanReview?.specs?.[k]))) stat.other++;
+    }
+  }
+  return counts.sort((a,b)=>a.known/(a.total||1)-b.known/(b.total||1));
+}
+function showCoverage() {
+  const section=$('#fieldCoverage');
+  section.hidden=view==='fleet';
+  if (section.hidden || !section.open) return;
+  const scope=$('#coverageScope').value;
+  const pool=scope==='matches'?matches:rows.filter(x=>x.onSale && (scope==='sale'||x.values.powertrain.includes('BEV')));
+  const query=norm($('#coverageSearch').value);
+  const header=element('thead'),line=element('tr'),body=element('tbody');
+  for (const title of [['Parameter','参数'],['Known in AU','澳版已知'],['Meets default','达到默认要求'],['Missing','缺失'],
+    ['Overseas only','仅海外有值'],['CarExpert'],['carsales'],['CarFitt'],['AU checks','澳版专项'],['Conflicts','冲突']])
+    line.append(bi('th',...title));
+  header.append(line);
+  const active=initialConditions();
+  for (const stat of coverageRows(pool,$('#coverageAll').checked || !!query)) {
+    const f=byKey[stat.key];
+    if (query && !norm([f.en,f.zh,f.key].join(' ')).includes(query)) continue;
+    const tr=element('tr'), cell=element('td');
+    const pct=stat.total ? 100*stat.known/stat.total : null;
+    cell.textContent=pct==null?'—':stat.known+' / '+stat.total+' ('+pct.toFixed(1)+'%)';
+    if (pct!=null) {
+      const bar=element('progress');bar.max=stat.total;bar.value=stat.known;
+      bar.setAttribute('aria-label',plain(f.en,f.zh));cell.append(bar);
+    }
+    tr.append(bi('th',f.en,f.zh),cell);
+    for (const n of [active[stat.key]?stat.met:'—',stat.total-stat.known,stat.reference,stat.carexpert,stat.carsales,stat.carfitt,stat.other,stat.conflicts])
+      tr.append(element('td',String(n)));
+    body.append(tr);
+  }
+  if (!body.childElementCount) {
+    const tr=element('tr'),cell=bi('td','No such parameter','找不到该参数');cell.colSpan=10;tr.append(cell);body.append(tr);
+  }
+  $('#coverageTable').replaceChildren(header,body);
+}
 function overview(columns) {
+  showCoverage();
   const fleet = view==='fleet';
   $('#auditStats').hidden=fleet;
   if (!fleet) {
@@ -3162,6 +3249,8 @@ function switchView(next) {
 }
 function setup(catalogue) {
   data=catalogue;
+  $('#fieldCoverage').ontoggle=showCoverage;
+  $('#coverageScope').onchange=$('#coverageAll').onchange=$('#coverageSearch').oninput=showCoverage;
   reviewCatalogue(data);
   comparisons=indexComparisons(data.variants);
   mobile=matchMedia('(max-width: 720px)');
