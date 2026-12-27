@@ -7,8 +7,8 @@
   <meta name="description" content="Compare Australian car dimensions, engines, economy, comfort and driver assistance across petrol, diesel, hybrid and electric cars. 澳洲汽车参数与配置筛选。">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css?v=19">
-  <script defer src="app.js?v=20"></script>
-  <meta name="au-catalogue" content="20261217T021740Z 6328949 0eb77e198fd5775b4c4d76b915bb49d71a23c1416800aec32343a91cc6e69beb">
+  <script defer src="app.js?v=21"></script>
+  <meta name="au-catalogue" content="20261217T021740Z 6485605 f6eb298be4bff026c0f9c9fde13e652c5405099f9debae841942d8c10302c22b">
 </head>
 <body>
 <div class="app-shell">
@@ -52,13 +52,15 @@
       <div class="coverage-controls">
         <select id="coverageScope" aria-label="Coverage scope · 统计范围">
           <option value="bev" data-ui="On-sale battery EVs|在售纯电"></option>
+          <option value="fuel" data-ui="On-sale petrol and diesel|在售燃油（汽油、柴油）"></option>
+          <option value="hybrid" data-ui="On-sale hybrids and plug-ins|在售混动（含轻混、插混）"></option>
           <option value="sale" data-ui="All on-sale variants|全部在售"></option>
           <option value="matches" data-ui="Current results|当前匹配"></option>
         </select>
         <input type="search" id="coverageSearch" aria-label="Find a parameter · 查找参数" placeholder="Find a parameter · 查找参数">
         <label><input type="checkbox" id="coverageAll"> <span data-ui="All parameters|全部参数"></span></label>
       </div>
-      <p data-ui="Each default is checked separately. Explicit absences count as known. Overseas-only reports are part of the missing total. Sources can overlap.|逐项判断是否达到默认要求。明确未配备也计为已知，仅海外有值计入澳版缺失。不同来源的覆盖可重叠。"></p>
+      <p data-ui="Each default is checked separately. A confirmed absence is known. Matched AU grades count towards the supplying portal. Overseas-only values remain missing. Sources may overlap.|逐项判断是否达到默认要求。明确未配备也计为已知。同款关联计入提供参数的澳洲来源。仅海外有值仍算缺失。各来源可重叠。"></p>
       <div class="coverage-scroll"><table id="coverageTable"></table></div>
     </details>
     <section id="comparison" hidden aria-labelledby="comparison-title">

@@ -807,8 +807,12 @@ function currentManufacturer(o,today=evidenceDay) {
   return o.status==='verified' && !!o.specs && o.market==='AU' && !overseas(o) &&
     validDay(o.date) && validDay(o.valid_until) && o.date<=today && today<=o.valid_until;
 }
+function reviewedFacts(row) {
+  const extra=(row.licensed_evidence||[]).filter(o=>['redbook','carsguide'].includes(o.source));
+  return [...(row.manufacturer_evidence||[]),...extra].filter(o=>currentManufacturer(o));
+}
 function localFacts(row) {
-  const verified=(row.manufacturer_evidence||[]).filter(o=>currentManufacturer(o));
+  const verified=reviewedFacts(row);
   const local=localVariant(row).observations || [];
   const linked=(row.default_evidence||[]).filter(o=>o.peer_id && o.peer_id!==row.id && o.market==='AU' &&
     ['carexpert','carsales'].includes(o.source) && !local.some(v=>v.source===o.source));
@@ -2711,7 +2715,8 @@ function fieldVerdict(facts,field) {
   }
   if (byScope.size>1) return 'pending';
   if (byScope.has('')) return 'pending';
-  return new Set(facts.map(o=>o.source||o.url)).size>1 ? 'agreed' : '';
+  // The carsales and RedBook records can originate from the same provider.
+  return new Set(facts.map(o=>o.source==='redbook'?'carsales':o.source||o.url)).size>1 ? 'agreed' : '';
 }
 function auditFields(observations) {
   const verdicts={};
@@ -2802,7 +2807,7 @@ function openSheet(variant) {
       if (obs.scope) line.append(element('span',obs.scope));
     }
     if (obs.source_trim) line.append(element('span',[obs.source_year,obs.source_trim].filter(Boolean).join(' ')));
-    if (obs.peer_id) line.append(bi('span','Matched AU grade · default filters only','澳版同款关联 · 仅补默认条件'));
+    if (obs.peer_id) line.append(bi('span','Matched AU grade · selected specifications','澳版同款关联 · 核实参数'));
     if (obs.date) line.append(element('span',obs.date));
     if (obs.price_date) line.append(bi('span','Price date '+obs.price_date,'价格日期 '+obs.price_date));
     box.append(line);
@@ -3184,7 +3189,7 @@ function coverageRows(items,full=false) {
   for (const item of items) {
     const row=item.row;
     const reported=localFacts(row).filter(o=>Object.hasOwn(summarySourceLabels,o.source));
-    const extra=(row.manufacturer_evidence||[]).filter(o=>currentManufacturer(o));
+    const extra=reviewedFacts(row);
     const has=(o,k)=>k==='msrp' ? o.specs.price_basis==='msrp_excl_on_roads' && valid(o.specs.price_aud)
       : k==='drive' ? ['drive_away','drive_away_estimate'].includes(o.specs.price_basis) && valid(o.specs.price_aud)
       : k==='phone_key' ? valid(o.specs[k]) || keyMembers(o.specs.key_types).some(v=>/^(Bluetooth|UWB digital) key$/i.test(v))
@@ -3206,12 +3211,22 @@ function coverageRows(items,full=false) {
   }
   return counts.sort((a,b)=>a.known/(a.total||1)-b.known/(b.total||1));
 }
+function coverageGroup(items,scope) {
+  const fuels={fuel:['Petrol','Diesel'],hybrid:['HEV','MHEV','PHEV']};
+  return items.filter(item=>{
+    const power=item.values.powertrain;
+    if (!item.onSale) return false;
+    if (scope==='sale') return true;
+    if (scope==='bev') return power.includes('BEV');
+    return power.length===1 && !!fuels[scope]?.includes(power[0]);
+  });
+}
 function showCoverage() {
   const section=$('#fieldCoverage');
   section.hidden=view==='fleet';
   if (section.hidden || !section.open) return;
   const scope=$('#coverageScope').value;
-  const pool=scope==='matches'?matches:rows.filter(x=>x.onSale && (scope==='sale'||x.values.powertrain.includes('BEV')));
+  const pool=scope==='matches'?matches:coverageGroup(rows,scope);
   const query=norm($('#coverageSearch').value);
   const header=element('thead'),line=element('tr'),body=element('tbody');
   for (const title of [['Parameter','参数'],['Known in AU','澳版已知'],['Meets default','达到默认要求'],['Missing','缺失'],
