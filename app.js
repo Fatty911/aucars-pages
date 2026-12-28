@@ -181,6 +181,413 @@ const CarsCore = (() => {
       left: Math.min(a.col, b.col), right: Math.max(a.col, b.col) };
   }
 
+
+  // Spreadsheet-friendly export and selection use the same quoting policy.
+  function delimitedCell(raw, { separator = ',', alwaysQuote = false, protect = true } = {}) {
+    let value = String(raw ?? '');
+    if (protect && /^\s*[=+@-]/.test(value)) value = "'" + value;
+    return alwaysQuote || value.includes(separator) || /["\r\n]/.test(value)
+      ? '"' + value.replace(/"/g, '""') + '"' : value;
+  }
+
+  function csvText(rows, columns, read, { title = x => x, newline = '\r\n', ...policy } = {}) {
+    const line = field => columns.map(col => delimitedCell(field(col), policy)).join(',');
+    const lines = [line(title)];
+    for (const row of rows) lines.push(line(col => read(row, col)));
+    return '\ufeff' + lines.join(newline);
+  }
+
+  function download(doc, name, type, content) {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const link = doc.createElement('a');
+    try {
+      link.href = url;
+      link.download = name;
+      doc.body.appendChild(link);
+      link.click();
+    } finally {
+      link.remove();
+      const revoke = () => URL.revokeObjectURL(url);
+      if (typeof setTimeout === 'function') setTimeout(revoke, 5000);
+      else revoke();
+    }
+  }
+
+  function bindGrid(doc, win, body, { read, status, describe, ignore = 'summary,label' }) {
+    if (!body || !doc.addEventListener || !win.getSelection) return () => {};
+    let anchor, last, box, previousText, notice;
+    const locate = node => {
+      const cell = node?.closest?.('td');
+      if (cell?.parentNode?.parentNode !== body) return null;
+      return { row: cell.parentNode.sectionRowIndex, col: cell.cellIndex };
+    };
+    const same = (a, b) => a && b.row === a.row && b.col === a.col;
+    function highlight(on) {
+      if (!box) return;
+      for (let i = box.top; i <= box.bottom; i++) {
+        const cells = body.rows[i]?.cells;
+        for (let j = box.left; j <= box.right; j++) cells?.[j]?.classList.toggle('cell-selected', on);
+      }
+    }
+    function finish() {
+      anchor = null;
+      body.classList.remove('selecting-cells');
+    }
+    function clear() {
+      finish();
+      highlight(false);
+      if (box && status && status.textContent === notice) status.textContent = previousText;
+      box = last = null;
+    }
+    doc.addEventListener('mousedown', e => {
+      if (e.button !== 0) return;
+      clear();
+      if (e.target.closest?.('a,input,select,button,textarea,[contenteditable]') ||
+          (ignore && e.target.closest?.(ignore))) return;
+      anchor = locate(e.target);
+    });
+    doc.addEventListener('mousemove', e => {
+      if (!anchor) return;
+      if (!(e.buttons & 1)) return finish();
+      const hit = locate(e.target);
+      if (!hit || same(last, hit) || (!box && same(anchor, hit))) return;
+      e.preventDefault();
+      win.getSelection()?.removeAllRanges();
+      body.classList.add('selecting-cells');
+      highlight(false);
+      last = hit;
+      box = gridBounds(anchor, hit);
+      highlight(true);
+      if (status && describe) {
+        if (status.textContent !== notice) previousText = status.textContent;
+        notice = describe(box.bottom - box.top + 1, box.right - box.left + 1);
+        status.textContent = notice;
+      }
+    });
+    doc.addEventListener('mouseup', finish);
+    win.addEventListener('blur', clear);
+    doc.addEventListener('keydown', e => { if (e.key === 'Escape' || e.key === 'Tab') clear(); });
+    doc.addEventListener('copy', e => {
+      if (!box || !e.clipboardData || e.defaultPrevented ||
+          doc.activeElement?.matches?.('input,textarea,select,[contenteditable]') ||
+          !win.getSelection()?.isCollapsed) return;
+      const lines = [];
+      for (let i = box.top; i <= box.bottom; i++) {
+        const fields = [];
+        for (let j = box.left; j <= box.right; j++) {
+          const cell = body.rows[i]?.cells[j];
+          if (!cell) return clear();
+          fields.push(delimitedCell(read(cell), { separator: '\t' }));
+        }
+        lines.push(fields.join('\t'));
+      }
+      e.clipboardData.setData('text/plain', lines.join('\r\n'));
+      e.preventDefault();
+    });
+    return clear;
+  }
+
+  function groupHeaders(doc, columns, pathOf, caption = (cell, value) => { cell.textContent = value; }) {
+    const rows = ['table-major-row', 'table-minor-row'].map(name => {
+      const row = doc.createElement('tr');
+      row.className = name;
+      return row;
+    });
+    const previous = [], cells = [];
+    for (const column of columns) {
+      const path = pathOf(column);
+      let changed = false;
+      for (let i = 0; i < rows.length; i++) {
+        changed ||= previous[i] !== path[i].id;
+        if (changed || !cells[i]) {
+          const cell = doc.createElement('th');
+          cell.scope = 'colgroup';
+          cell.colSpan = 1;
+          caption(cell, path[i].label);
+          rows[i].appendChild(cell);
+          cells[i] = cell;
+        } else cells[i].colSpan++;
+        previous[i] = path[i].id;
+      }
+    }
+    return rows;
+  }
+
+  function measureHeader(head) {
+    const rows = Array.from(head.children);
+    const heights = rows.map(row => row.getBoundingClientRect?.().height || 0);
+    if (!rows.length || heights.some(h => h <= 0)) return;
+    let top = 0;
+    rows.forEach((row, i) => {
+      for (const cell of Array.from(row.children)) cell.style.top = top + 'px';
+      top += heights[i];
+    });
+    head.setAttribute('data-measured', 'true');
+  }
+
+  function renderRows(doc, body, rows, columns, { active, cell, progress, schedule }) {
+    if (!active()) return;
+    body.textContent = '';
+    const size = Math.max(1, Math.min(100, Math.floor(1500 / Math.max(columns.length, 1))));
+    let offset = 0;
+    function batch() {
+      if (!active()) return;
+      const end = Math.min(offset + size, rows.length);
+      while (offset < end) {
+        const tr = doc.createElement('tr');
+        for (const column of columns) tr.appendChild(cell(rows[offset], column));
+        if (!active()) return;
+        body.appendChild(tr);
+        offset++;
+      }
+      const busy = offset < rows.length;
+      body.setAttribute('aria-busy', String(busy));
+      progress(offset, rows.length);
+      if (busy && active()) schedule(batch);
+    }
+    batch();
+  }
+
+  function pageWindow(total, requested, size, all) {
+    if (!Number.isSafeInteger(size) || size < 1) throw new RangeError('Invalid page size');
+    const count = all ? 1 : Math.max(1, Math.ceil(total / size));
+    const page = Number.isSafeInteger(requested) ? Math.min(count, Math.max(1, requested)) : 1;
+    const start = (page - 1) * size;
+    return { page, count, start, end: all ? total : Math.min(total, start + size) };
+  }
+
+  function renderPager(els, { page, count }, all, text) {
+    if (els.tablePager) els.tablePager.hidden = count <= 1;
+    els.pageInfo.textContent = text;
+    if (els.tableDisplayMode) els.tableDisplayMode.value = all ? 'all' : 'paged';
+    if (els.applyPageSize) els.applyPageSize.disabled = all;
+    els.pageSize.disabled = els.pageJump.disabled = els.goPage.disabled = all;
+    els.pageJump.max = String(count);
+    els.pageJump.value = String(page);
+    els.prevPage.disabled = page <= 1;
+    els.nextPage.disabled = page >= count;
+  }
+
+  function bindPager(els, { current, go, resize, display, draft }) {
+    const submit = (input, button, commit) => {
+      input.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        commit();
+      });
+      button?.addEventListener('click', commit);
+    };
+    const changeSize = () => {
+      const size = Number(els.pageSize.value);
+      draft?.(null);
+      if (Number.isSafeInteger(size) && size >= 1) resize(size);
+      else els.pageSize.value = String(current().size);
+    };
+    els.pageSize.addEventListener('input', () => {
+      const raw = String(els.pageSize.value ?? '');
+      draft?.(raw === String(current().size) ? null : raw);
+    });
+    els.pageSize.addEventListener('change', changeSize);
+    submit(els.pageSize, els.applyPageSize, changeSize);
+    els.tableDisplayMode?.addEventListener('change', e => display(e.target.value === 'all'));
+    els.prevPage.addEventListener('click', () => go(Math.max(1, current().page - 1)));
+    els.nextPage.addEventListener('click', () => go(current().page + 1));
+    submit(els.pageJump, els.goPage, () => {
+      const raw = String(els.pageJump.value ?? '').trim();
+      const page = Number(raw);
+      if (!raw || !Number.isSafeInteger(page)) els.pageJump.value = String(current().page);
+      else go(Math.max(1, Math.min(Number(els.pageJump.max) || 1, page)));
+    });
+  }
+
+  function bindSearch(input, apply) {
+    let composing = false;
+    input.addEventListener('compositionstart', () => { composing = true; });
+    input.addEventListener('compositionend', e => {
+      composing = false;
+      apply(e.target.value);
+    });
+    input.addEventListener('input', e => {
+      if (!composing && !e.isComposing) apply(e.target.value);
+    });
+  }
+
+  function renderSidebar(els, collapsed, caption) {
+    if (els.sidePanel) els.sidePanel.hidden = collapsed;
+    if (els.workspace) {
+      const classes = els.workspace.className.split(/\s+/).filter(c => c && c !== 'side-panel-collapsed');
+      if (collapsed) classes.push('side-panel-collapsed');
+      els.workspace.className = classes.join(' ');
+    }
+    if (els.toggleSidePanel) {
+      els.toggleSidePanel.setAttribute('aria-expanded', String(!collapsed));
+      caption(els.toggleSidePanel, collapsed);
+    }
+  }
+
+  function renderView(els, table, { heroInTable = true } = {}) {
+    if (els.filterCenter) els.filterCenter.hidden = false;
+    els.tableRegion.hidden = !table;
+    for (const name of ['cardList', 'cardToolbar', 'centerActions', 'mobileFilterActions']) {
+      if (els[name]) els[name].hidden = table;
+    }
+    if (els.centerHero) els.centerHero.hidden = table && !heroInTable;
+    if (els.workspace) {
+      const classes = els.workspace.className.split(/\s+/).filter(c => c && c !== 'mode-table' && c !== 'mode-center');
+      classes.push(table ? 'mode-table' : 'mode-center');
+      els.workspace.className = classes.join(' ');
+    }
+    for (const [button, on] of [[els.centerMode, !table], [els.tableMode, table]]) {
+      button.className = on ? 'segment active' : 'segment';
+      button.setAttribute('aria-pressed', String(on));
+    }
+  }
+
+  const panelBindings = new WeakMap();
+  function bindPanel(button, body, caption) {
+    if (!button || !body) return;
+    const paint = () => {
+      button.setAttribute('aria-expanded', String(!body.hidden));
+      caption(button, body.hidden);
+    };
+    if (!panelBindings.has(button)) button.addEventListener('click', () => panelBindings.get(button)());
+    panelBindings.set(button, () => { body.hidden = !body.hidden; paint(); });
+    paint();
+  }
+
+  function columnTree(doc, target, groups, { title, subtitle, populate, expanded }) {
+    const scroll = target.scrollTop;
+    target.textContent = '';
+    let section, previous;
+    for (const group of groups) {
+      if (!group.columns.length) continue;
+      if (!section || previous !== group.major) {
+        section = doc.createElement('section');
+        section.className = 'column-major-group';
+        const heading = doc.createElement('h3');
+        title(heading, group);
+        section.appendChild(heading);
+        target.appendChild(section);
+        previous = group.major;
+      }
+      const minor = doc.createElement('details');
+      minor.className = 'column-minor-group';
+      minor.dataset.group = group.minor;
+      minor.open = expanded ? !!expanded(group) : true;
+      const summary = doc.createElement('summary');
+      subtitle(summary, group, group.columns.length);
+      minor.appendChild(summary);
+      populate(minor, group);
+      section.appendChild(minor);
+    }
+    target.scrollTop = scroll;
+  }
+
+  function renderHistory(doc, list, items, { empty, name, decorate }) {
+    list.textContent = '';
+    if (!items.length) return empty(list);
+    items.forEach((item, index) => {
+      const row = doc.createElement('div');
+      row.className = 'history-item';
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.textContent = name(item);
+      row.appendChild(button);
+      decorate(row, button, item, index);
+      list.appendChild(row);
+    });
+  }
+
+  // Field names and priority parsing remain local. The editing state and
+  // action rules are identical for both simple and grouped option lists.
+  function renderSortEditor(doc, els, levels, options) {
+    const { labels, fields, read, write, changed, next } = options;
+    const container = els.customSortLevels;
+    if (!container) return;
+    function node(tag, value) {
+      const el = doc.createElement(tag);
+      if (value !== undefined) el.textContent = value;
+      return el;
+    }
+    container.textContent = '';
+    const candidate = next();
+    els.addSortLevel.disabled = !candidate;
+    els.addSortLevel.onclick = () => {
+      if (!candidate) return;
+      levels.push(candidate);
+      changed(true);
+    };
+    els.clearSortLevels.onclick = () => {
+      levels.length = 0;
+      changed(true, true);
+    };
+    levels.forEach((level, index) => {
+      const row = node('div');
+      row.className = 'sort-level';
+      row.dataset.index = String(index);
+      function control(role, field, value, edit) {
+        const label = node('label', labels[role]);
+        field.dataset.role = role;
+        field.value = value;
+        field.setAttribute('aria-label', labels[role]);
+        field.addEventListener(role === 'customOrder' ? 'input' : 'change', () => {
+          edit(field.value);
+          changed(role === 'field');
+        });
+        label.appendChild(field);
+        row.appendChild(label);
+      }
+      const select = node('select');
+      fields(select, level);
+      control('field', select, level.field, value => {
+        level.field = value;
+        if (options.resetPriority) write(level, '');
+      });
+      const direction = node('select');
+      for (const dir of ['asc', 'desc']) {
+        const option = node('option', labels[dir]);
+        option.value = dir;
+        direction.appendChild(option);
+      }
+      control('dir', direction, level.dir || 'asc', value => { level.dir = value; });
+      const priority = node('textarea');
+      priority.placeholder = labels.placeholder;
+      priority.rows = 1;
+      control('customOrder', priority, read(level), value => write(level, value));
+      for (const [role, delta] of [['up', -1], ['down', 1], ['remove', 0]]) {
+        const button = node('button', labels[role]);
+        button.type = 'button';
+        button.className = 'text-button';
+        button.dataset.role = role;
+        const destination = index + delta;
+        button.disabled = destination < 0 || destination >= levels.length;
+        button.addEventListener('click', () => {
+          if (button.disabled || levels[index] !== level) return;
+          levels.splice(index, 1);
+          if (delta) levels.splice(destination, 0, level);
+          changed(true);
+        });
+        row.appendChild(button);
+      }
+      container.appendChild(row);
+    });
+  }
+
+  function placePopup(win, panel, anchor, close) {
+    if (!anchor?.getBoundingClientRect) return;
+    const rect = anchor.getBoundingClientRect();
+    if (!anchor.isConnected || !rect.width || rect.bottom < 0 || rect.top > win.innerHeight) {
+      close();
+      return;
+    }
+    const below = win.innerHeight - rect.bottom;
+    const above = below < 260 && rect.top > below;
+    panel.style.left = Math.max(8, Math.min(rect.left, win.innerWidth - panel.offsetWidth - 8)) + 'px';
+    panel.style.maxHeight = Math.max(100, Math.min(320, (above ? rect.top : below) - 12)) + 'px';
+    panel.style.top = above ? 'auto' : rect.bottom + 4 + 'px';
+    panel.style.bottom = above ? (win.innerHeight - rect.top + 4) + 'px' : 'auto';
+  }
+
   function activateFilterTab(container, id, focusPane = false) {
     const tabs = Array.from(container.querySelectorAll('.major-category-button'));
     if (!tabs.some(tab => tab.dataset.categoryId === id)) return false;
@@ -648,6 +1055,9 @@ const CarsCore = (() => {
   }
 
   return {
+    delimitedCell, csvText, download, bindGrid, groupHeaders, measureHeader, renderRows,
+    pageWindow, renderPager, bindPager, bindSearch, renderSidebar, renderView, bindPanel,
+    columnTree, renderHistory, renderSortEditor, placePopup,
     filterLayout, renderFilterGroups, mountCatalogue,
     activateFilterTab, bindFilterTabs, updateFilterBadges,
     representativeStep, rangeBoundText, normalizeRangeBounds, rangeControls,
@@ -2046,14 +2456,6 @@ function bindRange(box,f,core=false) {
   wrap.append(inputs[0],element('span','–'),inputs[1]);
   box.append(wrap);
 }
-function menu(items, value, title, change) {
-  const el = element('select');
-  el.setAttribute('aria-label',plain(...title));
-  for (const [id,en,zh] of items) el.append(new Option(plain(en,zh),id));
-  el.value = value;
-  el.onchange = () => change(el.value);
-  return el;
-}
 function groupModels(matches, order) {
   const [field,dir] = (order || 'default').split(':');
   const sign = dir==='asc' ? 1 : -1;
@@ -2213,53 +2615,24 @@ function columnKeys(items,config) {
 function visibleColumns() {
   return columnKeys(matches.length ? matches : rows,state).map(k=>byKey[k]).filter(Boolean);
 }
+// Bind the shared view to this site's existing offline HTML shell.
+let tableUI;
 function sortLevels() {
-  const drawer = $('#customSortLevels');
-  drawer.replaceChildren();
-  const free = fields.filter(f=>!state.order.some(l=>l.field===f.key));
-  state.order.forEach((level,i)=>{
-    const line = part('div','sort-level');
-    const priority = element('textarea');
-    priority.rows=1;
-    priority.value = (level.priority||[]).join(', ');
-    priority.placeholder = plain('Priority values','优先值');
-    priority.setAttribute('aria-label',priority.placeholder);
-    priority.oninput = () => { level.priority = uniq(priority.value.split(/[,，\r\n]/).map(norm).filter(Boolean)); page=1;render(); };
-    line.append(element('b',String(i+1)),
-      menu(fields.filter(f=>free.includes(f)||f.key===level.field).map(f=>[f.key,f.en,f.zh]),level.field,
-        ['Sort field','排序字段'],k=>{level.field=k;level.priority=[];page=1;sortLevels();render();}),
-      menu([['asc','Ascending','升序'],['desc','Descending','降序']],level.dir,['Direction','方向'],dir=>{level.dir=dir;page=1;render();}),
-      priority,action('text-button','Remove','移除',()=>{state.order.splice(i,1);page=1;sortLevels();render();}));
-    drawer.append(line);
+  const free=fields.filter(f=>!state.order.some(level=>level.field===f.key));
+  CarsCore.renderSortEditor(document,tableUI,state.order,{
+    labels:{field:plain('Sort field','排序字段'),dir:plain('Direction','方向'),customOrder:plain('Priority values','优先值'),
+      placeholder:'A, B, C',asc:plain('Ascending','升序'),desc:plain('Descending','降序'),
+      up:plain('Move up','上移'),down:plain('Move down','下移'),remove:plain('Remove','移除')},
+    next:()=>free.length ? {field:free[0].key,dir:'asc'} : null,
+    fields:(select,level)=>optionsFor(select,fields.filter(f=>free.includes(f)||f.key===level.field).map(f=>[f.key,f.en,f.zh])),
+    read:level=>(level.priority||[]).join(', '),
+    resetPriority:true,
+    write:(level,text)=>{level.priority=uniq(text.split(/[,，\r\n]/).map(norm).filter(Boolean));},
+    changed:redraw=>{page=1;if(redraw)sortLevels();render();}
   });
-  $('#addSortLevel').disabled = !free.length;
-  $('#addSortLevel').onclick = ()=>{state.order.push({field:free[0].key,dir:'asc'});page=1;sortLevels();render();};
-}
-function groupHead(columns,depth) {
-  const tr = part('tr',depth ? 'table-minor-row' : 'table-major-row');
-  let previous, last;
-  for (const f of columns) {
-    const path = paths.get(f.key);
-    const id = path.slice(0,depth+1).map(v=>v[0]).join('/');
-    if (id===previous) last.colSpan+=1;
-    else {
-      last = bi('th',...path[depth]);
-      last.scope = 'colgroup';
-      tr.append(last);
-      previous=id;
-    }
-  }
-  return tr;
 }
 function measureHead() {
-  if (mode!=='table') return;
-  const head = $('#tableHead');
-  let top = 0;
-  for (const row of head.rows) {
-    for (const cell of row.cells) cell.style.top = top+'px';
-    top += row.getBoundingClientRect().height;
-  }
-  head.dataset.measured = 'true';
+  if (mode==='table') CarsCore.measureHeader($('#tableHead'));
 }
 function compactClass(key) {
   return key==='trim' ? 'sku' : key==='make' ? 'col-compact-brand' : key==='model' ? 'col-compact-series'
@@ -2268,58 +2641,15 @@ function compactClass(key) {
 let tableEpoch=0, tableColumns=null;
 const gridBounds=CarsCore.gridBounds;
 function gridText(text) {
-  const value=/^[\s]*[=+@-]/.test(text) ? "'"+text : text;
-  return /[\t\r\n"]/.test(value) ? '"'+value.replaceAll('"','""')+'"' : value;
+  return CarsCore.delimitedCell(text,{separator:'\t'});
 }
 function bindCellSelection() {
-  const body=$('#tableBody');
-  let start=null,box=null,previous;
-  const cellAt=e=>{
-    const td=e.target.closest?.('td');
-    return td?.parentNode.parentNode===body ? {row:td.parentNode.sectionRowIndex,col:td.cellIndex} : null;
-  };
-  const reset=()=>{
-    start=box=null;
-    body.classList.remove('selecting-cells');
-    for (const td of body.querySelectorAll('.cell-selected')) td.classList.remove('cell-selected');
-  };
-  document.addEventListener('mousedown',e=>{
-    reset();
-    if (e.button===0 && !e.target.closest?.('input,button,a,summary,label')) start=cellAt(e);
+  return CarsCore.bindGrid(document,window,$('#tableBody'),{
+    read:cell=>cell.querySelector('.variant-link')?.innerText || cell.innerText,
+    status:$('#tableRenderStatus'),
+    describe:(rows,cols)=>plain(rows+' rows × '+cols+' columns · Ctrl/Cmd+C to copy · Esc to cancel',
+      '已选 '+rows+' 行 × '+cols+' 列 · Ctrl/Cmd+C 复制 · Esc 取消')
   });
-  body.addEventListener('mousemove',e=>{
-    if (!start) return;
-    const end=cellAt(e);
-    if (!end || (!box && end.row===start.row && end.col===start.col)) return;
-    if (box && previous.row===end.row && previous.col===end.col) return;
-    e.preventDefault();
-    window.getSelection()?.removeAllRanges();
-    body.classList.add('selecting-cells');
-    for (const td of body.querySelectorAll('.cell-selected')) td.classList.remove('cell-selected');
-    box=gridBounds(start,end);previous=end;
-    for (let i=box.top;i<=box.bottom;i++) for (let j=box.left;j<=box.right;j++) {
-      body.rows[i].cells[j].classList.add('cell-selected');
-    }
-  });
-  document.addEventListener('mouseup',()=>{start=null;body.classList.remove('selecting-cells');});
-  window.addEventListener('blur',reset);
-  document.addEventListener('keydown',e=>{if (e.key==='Escape'||e.key==='Tab') reset();});
-  document.addEventListener('copy',e=>{
-    if (!box || !e.clipboardData || e.defaultPrevented || document.activeElement?.matches('input,textarea,[contenteditable]') ||
-        !window.getSelection()?.isCollapsed) return;
-    const lines=[];
-    for (let i=box.top;i<=box.bottom;i++) {
-      const line=[];
-      for (let j=box.left;j<=box.right;j++) {
-        const cell=body.rows[i].cells[j];
-        line.push(gridText(cell.querySelector('.variant-link')?.innerText || cell.innerText));
-      }
-      lines.push(line.join('\t'));
-    }
-    e.clipboardData.setData('text/plain',lines.join('\r\n'));
-    e.preventDefault();
-  });
-  return reset;
 }
 let clearCells;
 function renderTableHeader(columns,head) {
@@ -2357,55 +2687,39 @@ function renderTableHeader(columns,head) {
     }
     filterRow.append(filter);
   }
-  head.replaceChildren(groupHead(columns,0),groupHead(columns,1),namesRow,filterRow);
+  const groups=CarsCore.groupHeaders(document,columns,f=>paths.get(f.key).map(pair=>({id:pair[0],label:pair})),
+    (cell,pair)=>label(cell,...pair));
+  head.setAttribute('data-measured','false');
+  head.replaceChildren(...groups,namesRow,filterRow);
 }
 // Keep the live number input mounted while the results change. Replacing it
 // mid-edit drops partial decimals, focus and held native spinner presses.
 function renderTable(columns,editingRange) {
-  const wrap=$('#tableWrap'), head=$('#tableHead'), prevX=wrap.scrollLeft;
+  const wrap=$('#tableWrap'), head=$('#tableHead'), prevX=wrap.scrollLeft, epoch=tableEpoch;
   const active=document.activeElement;
   const focusKey=!editingRange && head.contains(active) && active.dataset.bound;
   if (!editingRange) {
     renderTableHeader(columns,head);
     tableColumns=columns;
   }
-  const per = allRows ? Math.max(1,matches.length) : pageSize;
-  const pages = Math.max(1,Math.ceil(matches.length/per));
-  page=Math.min(pages,Math.max(1,page));
-  const start = (page-1)*per;
-  const slice = matches.slice(start,start+per);
-  const body=$('#tableBody'),epoch=tableEpoch;
-  body.replaceChildren();
-  const buildRow=item=>{
-    const tr=element('tr');
-    for(const f of columns){
+  if (epoch!==tableEpoch) return;
+  const pager=CarsCore.pageWindow(matches.length,page,pageSize,allRows);
+  page=pager.page;
+  const slice=allRows ? matches : matches.slice(pager.start,pager.end);
+  CarsCore.renderRows(document,$('#tableBody'),slice,columns,{
+    active:()=>epoch===tableEpoch,
+    schedule:fn=>requestAnimationFrame(fn),
+    progress:offset=>ui('tableRenderStatus',offset+' / '+matches.length+' rows','已显示 '+offset+' / '+matches.length+' 条'),
+    cell:(item,f)=>{
       const td=tableValue(item,f.key);
       td.className=compactClass(f.key);
       if (f.key==='trim') td.append(pickControl(item.row),sourceDetails(item.row));
-      tr.append(td);
+      return td;
     }
-    return tr;
-  };
-  let offset=0;
-  const size=Math.max(1,Math.min(100,Math.floor(1500/Math.max(1,columns.length))));
-  function appendBatch() {
-    if (epoch!==tableEpoch) return;
-    const end=Math.min(offset+size,slice.length);
-    body.append(...slice.slice(offset,end).map(buildRow));
-    offset=end;
-    ui('tableRenderStatus',offset+' / '+matches.length+' rows','已显示 '+offset+' / '+matches.length+' 条');
-    body.setAttribute('aria-busy',String(offset<slice.length));
-    if (offset<slice.length) requestAnimationFrame(appendBatch);
-  }
-  appendBatch();
+  });
   $('#carTable').hidden = !columns.length;
   $('#emptyState').hidden = !!matches.length;
-  $('#pager').hidden = allRows || pages<=1;
-  $('#prevPage').disabled=page<=1;
-  $('#nextPage').disabled=page>=pages;
-  $('#pageJump').value=page;
-  $('#pageJump').max=pages;
-  ui('pageInfo','Page '+page+' / '+pages,'第 '+page+' / '+pages+' 页');
+  CarsCore.renderPager(tableUI,pager,allRows,plain('Page '+page+' / '+pager.count,'第 '+page+' / '+pager.count+' 页'));
   if (focusKey) head.querySelector('[data-bound="'+focusKey+'"]')?.focus({preventScroll:true});
   wrap.scrollLeft=prevX;
   measureHead();
@@ -2483,9 +2797,7 @@ function openChoices(f,anchor,current,apply) {
   panel.replaceChildren(bi('strong',f.en,f.zh),search,list,foot);
   panel.setAttribute('aria-label',plain(f.en,f.zh));
   panel.hidden = false;
-  const r = anchor.getBoundingClientRect();
-  panel.style.left=Math.max(8,Math.min(innerWidth-panel.offsetWidth-8,r.left))+'px';
-  panel.style.top=Math.max(8,Math.min(innerHeight-panel.offsetHeight-8,r.bottom+4))+'px';
+  CarsCore.placePopup(window,panel,anchor,()=>{panel.hidden=true;});
   search.focus({preventScroll:true});
 }
 function renderFieldEditor() {
@@ -2554,19 +2866,16 @@ function columnList() {
   const list = $('#columnList');
   const term=norm($('#columnSearch').value);
   const opened = new Set([...list.querySelectorAll('details[open]')].map(el=>el.dataset.group));
-  const scroll=list.scrollTop;
-  list.replaceChildren();
-  for (const [en,zh,parts] of hierarchy) {
-    const main = part('div','column-major-group');
-    for (const [sub,cn,keys] of parts) {
-      const group = part('details','column-minor-group');
-      group.dataset.group=sub;
-      const subset = keys.split(' ').map(k=>byKey[k]).filter(f=>fields.includes(f)
-        && norm([f.en,f.zh,en,zh,sub,cn].join(' ')).includes(term));
-      if (!subset.length) continue;
-      group.open=!!term || opened.has(sub) || (!opened.size && en==='Basic information');
-      group.append(bi('summary',sub+' ('+subset.length+')',cn+' ('+subset.length+')'));
-      for(const f of subset){
+  const groups=hierarchy.flatMap(([en,zh,parts])=>parts.map(([sub,cn,keys])=>({
+    major:en,minor:sub,zh,cn,columns:keys.split(' ').map(k=>byKey[k]).filter(f=>fields.includes(f)
+      && norm([f.en,f.zh,en,zh,sub,cn].join(' ')).includes(term))
+  })));
+  CarsCore.columnTree(document,list,groups,{
+    expanded:g=>term || opened.has(g.minor) || (!opened.size && g.major==='Basic information'),
+    title:(node,g)=>label(node,g.major,g.zh),
+    subtitle:(node,g,n)=>label(node,g.minor+' ('+n+')',g.cn+' ('+n+')'),
+    populate(group,g) {
+      for (const f of g.columns) {
         const row=element('label'),box=element('input');
         box.type='checkbox';
         box.checked=state.columns.includes(f.key);
@@ -2580,14 +2889,8 @@ function columnList() {
         row.append(box,bi('span',f.en,f.zh));
         group.append(row);
       }
-      main.append(group);
     }
-    if (main.childElementCount) {
-      main.prepend(bi('h3',en,zh));
-      list.append(main);
-    }
-  }
-  list.scrollTop=scroll;
+  });
 }
 function lockedColumn(k) {
   return view==='specs' ? k==='trim' : k==='make' || k==='model';
@@ -2599,17 +2902,15 @@ function savedItems() {
 }
 function historyList() {
   const history=savedItems();
-  const list=$('#historyList');
-  list.replaceChildren();
-  if (!history.length) list.append(bi('span','No saved searches','暂无筛选历史。'));
-  history.forEach((saved,i)=>{
-    const line=part('div','history-item');
-    const load=button(saved.name,null,()=>restore(saved.config));
-    const del=action('delete','Delete','删除',()=>{
-      if (storeLocal(historyKey(),history.filter((_,n)=>n!==i))) historyList();
-    });
-    line.append(load,del);
-    list.append(line);
+  CarsCore.renderHistory(document,$('#historyList'),history,{
+    name:item=>item.name,
+    empty:list=>list.append(bi('span','No saved searches','暂无筛选历史。')),
+    decorate(row,button,item,index) {
+      button.onclick=()=>restore(item.config);
+      row.append(action('delete','Delete','删除',()=>{
+        if (storeLocal(historyKey(),history.filter((_,i)=>i!==index))) historyList();
+      }));
+    }
   });
 }
 function snapshotFilters() {
@@ -2826,8 +3127,7 @@ function loadCode() {
   } catch {ui('historyStatus','Check the code and dataset','请检查同步码和所选数据集');}
 }
 function csvField(value) {
-  const text=String(value ?? '');
-  return '"'+(/^[\s]*[=+@-]/.test(text)?"'":'')+text.replaceAll('"','""')+'"';
+  return CarsCore.delimitedCell(value,{alwaysQuote:true});
 }
 function reportRows(list,columns) {
   return list.map(item=>Object.fromEntries(columns.map(f=>{
@@ -2842,17 +3142,14 @@ function downloadFile(type,which) {
   const list=which==='full' ? rows : which==='default' ? findRows(rows,cfg) : matches;
   const cols=which==='full' ? fields : columnKeys(list.length ? list : rows,cfg).map(k=>byKey[k]);
   const values=reportRows(list,cols);
-  const lines = type==='csv' ? '\ufeff'+[cols.map(f=>plain(f.en,f.zh)),...values.map(record=>cols.map(f=>{
-    const v=record[f.key];
-    return Array.isArray(v) ? v.join(' | ') : v;
-  }))].map(r=>r.map(csvField).join(',')).join('\r\n') :
+  const lines = type==='csv' ? CarsCore.csvText(values,cols,(record,f)=>{
+    const value=record[f.key];
+    return Array.isArray(value) ? value.join(' | ') : value;
+  },{title:f=>plain(f.en,f.zh),alwaysQuote:true}) :
     JSON.stringify({market:'AU',dataset:view,batch:data.batch,columns:cols.map(f=>f.key),rows:values,
       records:list.map(item=>({vehicle:item.row,pending:item.pending||[]})),sources:data.sources},null,2);
-  const a=element('a');
-  a.download=['aucars',view,which,data.batch].join('-')+'.'+type;
-  a.href=URL.createObjectURL(new Blob([lines],{type:type==='csv'?'text/csv;charset=utf-8':'application/json'}));
-  document.body.append(a);a.click();a.remove();
-  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  CarsCore.download(document,['aucars',view,which,data.batch].join('-')+'.'+type,
+    type==='csv'?'text/csv;charset=utf-8':'application/json',lines);
 }
 function publicLink(value) {
   if (typeof value!=='string' || !/^https:\/\/[^/]/i.test(value)) return '';
@@ -3652,15 +3949,9 @@ function render(editingRange=false) {
   else renderTable(columns,keepHeader);
 }
 function updateLayout() {
-  const isTable=mode==='table';
-  const workspace=$('#workspace');
-  workspace.className='workspace mode-'+mode+(collapsed?' side-panel-collapsed':'');
-  segment($('#centerMode'),!isTable);
-  segment($('#tableMode'),isTable);
-  for(const id of ['centerHero','cardToolbar','cardList','centerActions','mobileFilterActions']) $('#'+id).hidden=isTable;
-  $('#tableRegion').hidden=!isTable;
-  $('#toggleSidePanel').setAttribute('aria-expanded',String(!collapsed));
-  ui('toggleSidePanel',...(collapsed?['Show sidebar','显示侧栏']:['Hide sidebar','隐藏侧栏']));
+  CarsCore.renderView(tableUI,mode==='table',{heroInTable:false});
+  CarsCore.renderSidebar(tableUI,collapsed,(button,hidden)=>
+    label(button,...(hidden?['Show sidebar','显示侧栏']:['Hide sidebar','隐藏侧栏'])));
   $('#tableDisplayMode').value=allRows?'all':'paged';
   $('#pageSize').disabled=$('#applyPageSize').disabled=allRows;
 }
@@ -3669,10 +3960,8 @@ function changeMode(value) {
   updateLayout();render();
 }
 function panelToggle(el) {
-  const target=$('#'+el.getAttribute('aria-controls'));
-  el.setAttribute('aria-expanded',String(!target.hidden));
-  label(el,...(target.hidden ? ['Expand','展开']:['Collapse','收起']));
-  el.onclick=()=>{target.hidden=!target.hidden;panelToggle(el);};
+  CarsCore.bindPanel(el,$('#'+el.getAttribute('aria-controls')),(button,hidden)=>
+    label(button,...(hidden ? ['Expand','展开']:['Collapse','收起'])));
 }
 function formatBatchTime(stamp) {
   const raw = String(stamp || '');
@@ -3792,6 +4081,10 @@ function switchView(next) {
   startOver();redraw();
 }
 function setup(catalogue) {
+  tableUI=Object.fromEntries(('tableRegion centerHero workspace filterCenter centerMode tableMode cardList cardToolbar '+
+    'centerActions mobileFilterActions sidePanel toggleSidePanel customSortLevels addSortLevel clearSortLevels '+
+    'tableDisplayMode pageSize applyPageSize pageJump goPage prevPage nextPage pageInfo').split(' ').map(id=>[id,$('#'+id)]));
+  tableUI.tablePager=$('#pager');
   CarsCore.mountCatalogue(document);
   const controls=$('#centerConditionList');
   CarsCore.bindFilterTabs(controls,(id,focus)=>{
@@ -3819,7 +4112,7 @@ function setup(catalogue) {
   $('#tableMode').onclick=()=>changeMode('table');
   clearCells=bindCellSelection();
   $('#modelPicker').onclick=$('#sideModelPicker').onclick=openModels;
-  $('#globalSearch').oninput=e=>{state.q=e.target.value;startOver();render();};
+  CarsCore.bindSearch($('#globalSearch'),value=>{state.q=value;startOver();render();});
   $('#resetFilters').onclick=$('#mobileRestoreDefaults').onclick=resetView;
   $('#clearAllFilters').onclick=clearFilters;
   $('#clearCoreFilters').onclick=()=>setCommon(false);
@@ -3857,19 +4150,13 @@ function setup(catalogue) {
   $('#columnSearch').oninput=columnList;
   $('#showCoreColumns').onclick=()=>{state.columns=[...views[view].initial.columns];columnList();render();};
   $('#showAllColumns').onclick=()=>{state.columns=fields.map(f=>f.key);columnList();render();};
-  $('#clearSortLevels').onclick=()=>{state.order=[];page=1;sortLevels();render();};
   const pageTo=n=>{page=n;render();$('#tableWrap').scrollTop=0;};
-  $('#applyPageSize').onclick=()=>{
-    const size=$('#pageSize');
-    if (!size.reportValidity() || !Number.isSafeInteger(size.valueAsNumber)) {size.value=pageSize;return;}
-    pageSize=size.valueAsNumber;pageTo(1);
-  };
-  $('#tableDisplayMode').onchange=e=>{allRows=e.target.value==='all';updateLayout();pageTo(1);};
-  $('#prevPage').onclick=()=>pageTo(page-1);
-  $('#nextPage').onclick=()=>pageTo(page+1);
-  $('#goPage').onclick=()=>{const jump=$('#pageJump');if(jump.reportValidity() && jump.value)pageTo(jump.valueAsNumber);};
-  $('#pageJump').onkeydown=e=>{if(e.key==='Enter') $('#goPage').click();};
-  $('#pageSize').onkeydown=e=>{if(e.key==='Enter') $('#applyPageSize').click();};
+  CarsCore.bindPager(tableUI,{
+    current:()=>({page,size:pageSize}),
+    go:pageTo,
+    resize:size=>{pageSize=size;pageTo(1);},
+    display:all=>{allRows=all;updateLayout();pageTo(1);}
+  });
   document.addEventListener('pointerdown',e=>{if(!$('#enumPopup').contains(e.target))$('#enumPopup').hidden=true;});
   document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#enumPopup').hidden=true;});
   $('#workspace').hidden=false;
