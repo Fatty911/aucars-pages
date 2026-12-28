@@ -1487,15 +1487,19 @@ const urbanCases = {
 };
 const urbanToday = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'Australia/Sydney'}).format(new Date());
 const urbanIndex = new Map(urbanRegister.models.map(r=>[norm(r.make+'|'+r.model),r]));
+function agreedPowertrain(facts) {
+  const reports=facts.filter(o=>valid(o.specs.powertrain));
+  return CarsCore.agreedReading(reports,o=>o.specs.powertrain)?.value;
+}
 function urbanReview(row,market,today) {
   if (market!=='AU' || row.fuels || !row.observations?.length) return null;
   const ref=urbanIndex.get(norm(row.make+'|'+row.model));
   if (!ref) return null;
-  const power=uniq(row.observations.map(o=>o.specs.powertrain).filter(valid));
+  const power=agreedPowertrain(row.observations);
   const powerX = row.make==='XPeng' && row.model==='L03' && row.trim==='PowerX Long Range' &&
-    power[0]==='PHEV' && (row.manufacturer_evidence||[]).some(o=>o.source==='xpeng-ngp-hardware' &&
+    power==='PHEV' && (row.manufacturer_evidence||[]).some(o=>o.source==='xpeng-ngp-hardware' &&
       currentManufacturer(o,today) && o.specs.city_noa==='Not fitted');
-  if (power.length!==1 || (power[0]!==ref.power && !powerX)) return null;
+  if (!power || (power!==ref.power && !powerX)) return null;
   const links=[];
   for (const [i,url] of ref.oem.entries()) links.push({
     source:'AU manufacturer',url,
@@ -1555,8 +1559,7 @@ function reviewedFacts(row) {
   const extra=(row.licensed_evidence||[]).filter(o=>['redbook','carsguide'].includes(o.source));
   return [...(row.manufacturer_evidence||[]),...extra].filter(o=>currentManufacturer(o));
 }
-function localFacts(row) {
-  const verified=reviewedFacts(row);
+function localFacts(row,verified=reviewedFacts(row)) {
   const local=localVariant(row).observations || [];
   const linked=(row.default_evidence||[]).filter(o=>o.peer_id && o.peer_id!==row.id && o.market==='AU' &&
     ['carexpert','carsales'].includes(o.source) && !local.some(v=>v.source===o.source));
@@ -2046,6 +2049,13 @@ const options = {
   excludes:['Does not contain','不包含'], equals:['Equals','等于'], present:['Has value','有有效值'],
   missing:['Unknown','缺失值']
 };
+function priceField(specs) {
+  if (specs.price_basis==='msrp_excl_on_roads') return 'msrp';
+  if (['drive_away','drive_away_estimate'].includes(specs.price_basis)) return 'drive';
+}
+function hasStandardPhoneKeyType(types) {
+  return keyMembers(types).some(v=>/^(Bluetooth|UWB digital) key$/i.test(v));
+}
 function entries(row, key, catalogue, observations=localFacts(row)) {
   if (key === 'make' || key === 'model') return [row[key]];
   if (row.fuels) {
@@ -2067,12 +2077,11 @@ function entries(row, key, catalogue, observations=localFacts(row)) {
   }
   if (key === 'source') return uniq(row.observations.map(o=>catalogue.sources[o.source].name));
   return uniq(observations.flatMap(({specs:s}) => {
-    if (key === 'msrp') return s.price_basis === 'msrp_excl_on_roads' ? s.price_aud : [];
-    if (key === 'drive') return ['drive_away','drive_away_estimate'].includes(s.price_basis) ? s.price_aud : [];
+    if (key === 'msrp' || key === 'drive') return priceField(s)===key ? s.price_aud : [];
     if (key === 'key_types') return keyMembers(s.key_types);
     if (key === 'paint_colours' || key === 'paint_fees') return s[key]?.split(' | ') || [];
     if (key === 'phone_key' && s.phone_key === undefined) {
-      return keyMembers(s.key_types).some(v => /^(Bluetooth|UWB digital) key$/i.test(v)) ? 'Standard' : [];
+      return hasStandardPhoneKeyType(s.key_types) ? 'Standard' : [];
     }
     return s[key];
   }).filter(valid));
@@ -2284,10 +2293,9 @@ function keepListingMonth(row, current, months=launchMonths(row)) {
   return CarsCore.inListingWindow(current,months,row.model_year,{modelYearLead:1});
 }
 function shortRangeBev(row) {
-  const specs=localFacts(row).map(o=>o.specs);
-  const fuels=uniq(specs.map(s=>s.powertrain).filter(valid));
-  if (fuels.length!==1 || fuels[0]!=='BEV') return false;
-  const ranges=specs.flatMap(s=>[s.range_km,s.range_wltp_km,s.range_adr_km])
+  const facts=localFacts(row);
+  if (agreedPowertrain(facts)!=='BEV') return false;
+  const ranges=facts.flatMap(({specs:s})=>[s.range_km,s.range_wltp_km,s.range_adr_km])
     .map(Number).filter(km=>Number.isFinite(km) && km>0 && km!==999);
   return ranges.length>0 && Math.max(...ranges)<=300;
 }
@@ -2444,6 +2452,33 @@ function conditionOptions() {
       .filter(p=>p[3].length)
   ]).filter(g=>g[3].length);
 }
+const centerChoices=new Map();
+function bindChoices(target,key,values,saved=[],apply) {
+  // A saved value can outlive its catalogue entry. Keep it when editing a sibling option.
+  const controls=CarsCore.choiceControls([...values,...saved]);
+  const inputs=[];
+  for (const value of values) {
+    const row=element('label'), box=element('input');
+    const caption=words(key,value);
+    if (apply) {
+      box.dataset.choice=key;
+      box.choiceValue=value;
+    } else row.term=norm(caption.join(' '));
+    box.onchange=()=>{
+      const picks=controls.change(value,box.checked);
+      apply?.(picks);
+    };
+    row.append(box,bi('span',...caption));
+    target.append(row);
+    inputs.push([box,row,value]);
+  }
+  function reset(picks) {
+    controls.reset(picks);
+    for (const [box,row,value] of inputs) controls.sync(box,row,value);
+  }
+  reset(saved);
+  return {reset,selected:controls.selected};
+}
 function conditionItem(key) {
   const f = byKey[key];
   const c = coreByKey.get(key) || {kind:key==='exclude_rear'?'feature':f.number?'range':'choice'};
@@ -2454,20 +2489,9 @@ function conditionItem(key) {
     const block = part('div','center-choice-options');
     const values = key === 'powertrain' ? uniq(['BEV','EREV','PHEV','HEV','MHEV','Petrol','Diesel','Other',...(f.choices || [])])
       : key === 'drivetrain' ? uniq(['AWD','FWD','RWD',...(f.choices || [])]) : f.choices;
-    for (const value of values) {
-      const cell = element('label');
-      const cb = element('input');
-      cb.type = 'checkbox';
-      cb.dataset.choice = key;
-      cb.choiceValue = value;
-      cb.onchange = () => {
-        const items = new Set(state.filters[key]?.values || []);
-        if (cb.checked) items.add(value); else items.delete(value);
-        update(key,items.size ? {op:'any',values:[...items],core:view==='specs'} : null);
-      };
-      cell.append(cb,bi('span',...words(key,value)));
-      block.append(cell);
-    }
+    centerChoices.set(key,bindChoices(block,key,values,state.filters[key]?.values,picks=>{
+      update(key,picks.length ? {op:'any',values:picks,core:view==='specs'} : null);
+    }));
     item.append(block);
     return item;
   }
@@ -2504,6 +2528,7 @@ function commonCategories() {
 }
 function renderCenterFilters() {
   const container=$('#centerConditionList'), fixed=$('#coreConditionList');
+  centerChoices.clear();
   $('#coreConditionSection').hidden=view==='fleet';
   $('#modelPicker').hidden=$('#sideModelPicker').hidden=view==='fleet';
   if (view==='fleet') ui('commonHeading','Registration filters','登记筛选');
@@ -2516,7 +2541,7 @@ function renderCenterFilters() {
   });
 }
 function syncConditions() {
-  for (const el of document.querySelectorAll('[data-choice]')) el.checked = state.filters[el.dataset.choice]?.values?.includes(el.choiceValue)||false;
+  for (const [key,choices] of centerChoices) choices.reset(state.filters[key]?.values);
   for (const el of document.querySelectorAll('[data-condition]')) {
     const r = state.filters[el.dataset.condition];
     el.checked = !!(r?.core || r?.op==='range');
@@ -2867,6 +2892,19 @@ function renderTable(columns,editingRange) {
   wrap.scrollLeft=prevX;
   measureHead();
 }
+function searchableChoices(f,current=[],placeholder=plain('Find an option','查找选项')) {
+  const search=element('input'), list=part('div','enum-list');
+  search.type='search';
+  search.placeholder=placeholder;
+  search.setAttribute('aria-label',placeholder);
+  const values=uniq([...(f.choices||[]),...current]);
+  const choices=bindChoices(list,f.key,values,current);
+  search.oninput=()=>{
+    const query=norm(search.value);
+    for (const row of list.children) row.hidden=!row.term.includes(query);
+  };
+  return {search,list,...choices};
+}
 function openModels() {
   const dlg=$('#modelDialog'),container=$('#modelChoices');
   container.replaceChildren();
@@ -2874,38 +2912,24 @@ function openModels() {
   for (const key of ['make','model','model_year']) {
     const f=byKey[key];
     if (!f.choices.length) continue;
-    const column=element('section'),search=element('input'),list=part('div','enum-list');
+    const column=element('section');
     const old=state.filters[key];
-    const chosen=new Set(old?.values||[]);
-    search.type='search';
-    search.placeholder=plain(f.en,f.zh);
-    search.setAttribute('aria-label',search.placeholder);
-    const snapshot=[...chosen];
-    for (const v of uniq([...f.choices,...snapshot])) {
-      const row=element('label'),cb=element('input');
-      cb.type='checkbox';
-      cb.checked=chosen.has(v);
-      cb.onchange=()=>{if (cb.checked) chosen.add(v); else chosen.delete(v);};
-      row.append(cb,bi('span',...words(key,v)));
-      row.term=norm(words(key,v).join(' '));
-      list.append(row);
-    }
-    search.oninput=()=>{for (const row of list.children) row.hidden=!row.term.includes(norm(search.value));};
+    const {search,list,reset,selected}=searchableChoices(f,old?.values,plain(f.en,f.zh));
     column.append(bi('h3',f.en,f.zh),search,list);
     if (old && old.op!=='any') column.append(bi('small',filterText(key,old,0),filterText(key,old,1)));
     container.append(column);
-    changes.push({key,chosen,old});
+    changes.push({key,reset,selected,old});
   }
   let cleared=false;
   $('#clearModels').onclick=()=>{
     cleared=true;
-    for (const {chosen} of changes) chosen.clear();
-    for (const cb of container.querySelectorAll('input[type=checkbox]')) cb.checked=false;
+    for (const {reset} of changes) reset();
   };
   $('#cancelModels').onclick=()=>dlg.close();
   $('#applyModels').onclick=()=>{
-    for (const {key,chosen,old} of changes) {
-      if (chosen.size) state.filters[key]={op:'any',values:[...chosen]};
+    for (const {key,selected,old} of changes) {
+      const values=selected();
+      if (values.length) state.filters[key]={op:'any',values};
       else if (cleared || old?.op==='any') delete state.filters[key];
     }
     relaxationHistory=[];
@@ -2915,28 +2939,11 @@ function openModels() {
 }
 function openChoices(f,anchor,current,apply) {
   const panel = $('#enumPopup');
-  const chosen = new Set(current);
-  const search = element('input');
-  search.type = 'search';
-  search.placeholder = plain('Find an option','查找选项');
-  search.setAttribute('aria-label',search.placeholder);
-  const list = part('div','enum-list');
-  const values = uniq([...(f.choices||[]),...current]);
-  for (const v of values) {
-    const row = element('label');
-    const box = element('input');
-    box.type = 'checkbox';
-    box.checked = chosen.has(v);
-    box.onchange = ()=>{if (box.checked) chosen.add(v); else chosen.delete(v);};
-    row.append(box,bi('span',...words(f.key,v)));
-    row.term=norm(words(f.key,v).join(' '));
-    list.append(row);
-  }
-  search.oninput=()=>{for(const row of list.children) row.hidden=!row.term.includes(norm(search.value));};
+  const {search,list,reset,selected}=searchableChoices(f,current);
   const foot = part('div','enum-actions');
-  foot.append(action('text-button','Clear','清空',()=>{chosen.clear();for(const el of list.querySelectorAll('input'))el.checked=false;}),
+  foot.append(action('text-button','Clear','清空',()=>reset()),
     action('text-button','Cancel','取消',()=>{panel.hidden=true;anchor.focus();}),
-    action('text-button','Apply','应用',()=>{panel.hidden=true;apply([...chosen]);}));
+    action('text-button','Apply','应用',()=>{panel.hidden=true;apply(selected());}));
   panel.replaceChildren(bi('strong',f.en,f.zh),search,list,foot);
   panel.setAttribute('aria-label',plain(f.en,f.zh));
   panel.hidden = false;
@@ -3338,7 +3345,7 @@ function supplier(obs,field) {
 }
 function priceWarning(row) {
   const specs=localFacts(row).map(o=>o.specs);
-  const prices=specs.filter(s=>s.price_basis==='msrp_excl_on_roads').map(s=>s.price_aud).filter(valid);
+  const prices=specs.filter(s=>priceField(s)==='msrp').map(s=>s.price_aud).filter(valid);
   return uniq(prices).length>1 || specs.some(s=>valid(s.ex_lct_aud) && prices.some(v=>v<s.ex_lct_aud));
 }
 function fieldVerdict(facts,field) {
@@ -3831,34 +3838,39 @@ function overviewStats(items, sourcesMap) {
 }
 const coverageExclusions=new Set(['trim','make','model','model_year','registrations','built','fuels',
   'total','count','coverage','sources','source','noa_sources','noa_ai']);
+function* coverageItems(items) {
+  for (const item of items) {
+    const extra=reviewedFacts(item.row);
+    const reported=localFacts(item.row,extra).filter(o=>Object.hasOwn(summarySourceLabels,o.source));
+    yield {item,reported,extra};
+  }
+}
+function reportsField({specs},key) {
+  if (key==='msrp' || key==='drive') return priceField(specs)===key && valid(specs.price_aud);
+  if (key==='phone_key' && !valid(specs.phone_key)) return hasStandardPhoneKeyType(specs.key_types);
+  return valid(specs[key]);
+}
 function coverageRows(items,full=false) {
   const initial=initialConditions();
   const keys=full ? definitions.map(f=>f.key).filter(k=>!coverageExclusions.has(k)) : Object.keys(initial);
-  const counts=keys.map(key=>({key,total:0,known:0,met:0,reference:0,carexpert:0,carsales:0,carfitt:0,other:0,conflicts:0}));
-  for (const item of items) {
-    const row=item.row;
-    const reported=localFacts(row).filter(o=>Object.hasOwn(summarySourceLabels,o.source));
-    const extra=reviewedFacts(row);
-    const has=(o,k)=>k==='msrp' ? o.specs.price_basis==='msrp_excl_on_roads' && valid(o.specs.price_aud)
-      : k==='drive' ? ['drive_away','drive_away_estimate'].includes(o.specs.price_basis) && valid(o.specs.price_aud)
-      : k==='phone_key' ? valid(o.specs[k]) || keyMembers(o.specs.key_types).some(v=>/^(Bluetooth|UWB digital) key$/i.test(v))
-      : valid(o.specs[k]);
-    for (const stat of counts) {
-      const k=stat.key;
-      if (!applicable(item,k)) continue;
-      stat.total++;
-      if (!item.values[k]?.length) {
-        if ((row.reference_observations||[]).some(o=>has(o,k))) stat.reference++;
-        continue;
+  const stats=CarsCore.fieldCoverage(coverageItems(items),keys,{
+    applicable:({item},key)=>applicable(item,key),
+    classify({item,reported,extra},key) {
+      const {row}=item;
+      if (!item.values[key]?.length) {
+        return row.reference_observations?.some(o=>reportsField(o,key)) ? {flags:['reference']} : null;
       }
-      stat.known++;
-      if (initial[k] && assess(item,[[k,initial[k]]])) stat.met++;
-      if (item.audit?.[k]==='conflict') stat.conflicts++;
-      for (const o of reported) if (Object.hasOwn(summarySourceLabels,o.source) && has(o,k)) stat[o.source]++;
-      if (extra.some(o=>has(o,k)) || (urbanFields.has(k) && valid(row.urbanReview?.specs?.[k]))) stat.other++;
+      const flags=[];
+      if (initial[key] && assess(item,[[key,initial[key]]])) flags.push('met');
+      if (item.audit?.[key]==='conflict') flags.push('conflicts');
+      for (const o of reported) if (reportsField(o,key)) flags.push(o.source);
+      if (extra.some(o=>reportsField(o,key)) || (urbanFields.has(key) && valid(row.urbanReview?.specs?.[key]))) flags.push('other');
+      return {observed:true,flags};
     }
-  }
-  return counts.sort((a,b)=>a.known/(a.total||1)-b.known/(b.total||1));
+  });
+  return stats.map(({field:key,total,observed:known,counts})=>({
+    key,total,known,met:0,reference:0,carexpert:0,carsales:0,carfitt:0,other:0,conflicts:0,...counts
+  })).sort((a,b)=>a.known/(a.total||1)-b.known/(b.total||1));
 }
 const focusFields=['drag_cd','sentry','city_noa','phone_key'];
 const focusLabels={
