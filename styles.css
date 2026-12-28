@@ -1565,8 +1565,6 @@ a, .variant-link, .download-list button { color:var(--accent-strong); }
 .center-choice-options { gap:5px; }
 .center-choice-options label { font-size:13px; }
 .center-section-header small[lang], .center-count small[lang] { font-size:11px; }
-.center-condition-item input[type=number] { appearance:textfield; }
-.center-condition-item input::-webkit-inner-spin-button { appearance:none; }
 #saleScopeSection h3 { margin:0 0 6px; font-size:14px; }
 #saleScopeSection button { padding-block:4px; }
 .source-credit { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; font-size:13px; margin-bottom:8px; color:var(--muted); }

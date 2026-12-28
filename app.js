@@ -49,6 +49,188 @@ const CarsCore = (() => {
     return index;
   }
 
+  // Use all comparable observations in the dataset, not the filtered subset.
+  // Choose the finest precision represented by at least 2% of the readings.
+  function representativeStep(rows, valuesOf) {
+    let total = 0;
+    const counts = new Map();
+    for (const row of rows) {
+      const readings = valuesOf(row);
+      if (!readings) continue;
+      for (const n of readings) {
+        if (!Number.isFinite(n)) continue;
+        const [mantissa, exponent = '0'] = String(n).split('e');
+        const digits = Math.max(0, (mantissa.split('.')[1] || '').length - Number(exponent));
+        counts.set(digits, (counts.get(digits) || 0) + 1);
+        total++;
+      }
+    }
+    if (!total) return 'any';
+    let precision = -1;
+    for (const [digits, count] of counts) {
+      if (count * 50 >= total) precision = Math.max(precision, digits);
+    }
+    if (precision < 0) precision = Math.max(...counts.keys());
+    // Ten units of the last significant decimal place. Do not round inputs.
+    return precision === 0 ? '10' : precision === 1 ? '1' : '0.' + '0'.repeat(precision - 2) + '1';
+  }
+
+  const rangeBoundText = value => String(value ?? '').trim();
+
+  function normalizeRangeBounds(lower, upper, side, cap, commit, floor = null) {
+    const bound = value => {
+      const text = rangeBoundText(value);
+      if (!text) return { text: '', number: null };
+      const number = Number(text);
+      if (cap != null && number > cap) return { text: String(cap), number: cap };
+      if (floor != null && number < floor) return { text: String(floor), number: floor };
+      if (Number.isFinite(number)) return { text, number };
+      return { text: commit ? '' : text, number: null, invalid: !commit };
+    };
+    const lo = bound(lower), hi = bound(upper);
+    let min = lo.text, max = hi.text, inverted = false;
+    if (lo.number != null && hi.number != null && lo.number > hi.number) {
+      if (side === 'min' && (commit || hi.number >= 0)) min = max;
+      else if (commit) max = min;
+      else inverted = true;
+    }
+    return { min, max, inverted, minInvalid: !!lo.invalid, maxInvalid: !!hi.invalid };
+  }
+
+  // The host supplies local readings and text. Cache only within one dataset.
+  function rangeControls({ rows, read, messages = () => ({}), floor = null }) {
+    let source;
+    const steps = new Map();
+    function step(key) {
+      if (!key) return 'any';
+      const current = rows();
+      if (current !== source) {
+        steps.clear();
+        source = current;
+      }
+      if (!steps.has(key)) steps.set(key, representativeStep(current || [], row => read(row, key)));
+      return steps.get(key);
+    }
+    function configure(input, key, side) {
+      const text = messages(key, side);
+      input.type = 'number';
+      input.inputMode = 'decimal';
+      input.step = step(key);
+      input.dataset.rangeSide = side;
+      if (text.placeholder) input.placeholder = text.placeholder;
+      if (text.label) input.setAttribute('aria-label', text.label);
+      return input;
+    }
+    function sync(minEl, maxEl, cap, bounds) {
+      const lo = bounds.minInvalid ? '' : rangeBoundText(bounds.min);
+      const hi = bounds.maxInvalid ? '' : rangeBoundText(bounds.max);
+      const text = messages(null, null);
+      if (minEl) {
+        if (floor != null) minEl.min = String(floor);
+        minEl.max = hi && cap != null ? String(Math.min(Number(hi), cap)) : hi || rangeBoundText(cap);
+        minEl.setCustomValidity?.(bounds.minInvalid ? text.invalid || '' : '');
+      }
+      if (maxEl) {
+        maxEl.min = lo || rangeBoundText(floor);
+        maxEl.max = rangeBoundText(cap);
+        maxEl.setCustomValidity?.(bounds.maxInvalid ? text.invalid || '' :
+          bounds.inverted ? (text.inverted?.(lo) || '') : '');
+      }
+    }
+    function apply(minEl, maxEl, lower, upper, side, cap, commit) {
+      const lo = rangeBoundText(minEl ? minEl.value : lower);
+      const hi = rangeBoundText(maxEl ? maxEl.value : upper);
+      const bounds = normalizeRangeBounds(lo, hi, side, cap, commit, floor);
+      if (minEl && !bounds.minInvalid && bounds.min !== lo) minEl.value = bounds.min;
+      if (maxEl && !bounds.maxInvalid && !bounds.inverted && bounds.max !== hi) maxEl.value = bounds.max;
+      sync(minEl, maxEl, cap, bounds);
+      return { min: bounds.minInvalid ? '' : bounds.min,
+        max: bounds.maxInvalid || bounds.inverted ? '' : bounds.max, inverted: bounds.inverted };
+    }
+    return { step, configure, sync, apply, clear: () => steps.clear() };
+  }
+
+  function monthIndex(now = new Date(), offsetMinutes = 0) {
+    const local = new Date(now.getTime() + offsetMinutes * 60000);
+    return local.getUTCFullYear() * 12 + local.getUTCMonth();
+  }
+
+  function listingMonths(value) {
+    const months = [];
+    const dates = /(?:^|[^\d])((?:19|20)\d{2})\s*[.\/年-]\s*(0?[1-9]|1[0-2])(?!\d)/g;
+    for (const m of String(value ?? '').matchAll(dates)) months.push(Number(m[1]) * 12 + Number(m[2]) - 1);
+    return months;
+  }
+
+  function inListingWindow(current, months, year, { years = 3, allowMissingYear = false, modelYearLead = 0 } = {}) {
+    if (!Number.isSafeInteger(current) || !Number.isSafeInteger(years) || years < 1) return false;
+    if (!months.length) {
+      if (year == null || year === '') return allowMissingYear;
+      // A model-year label may lead the actual launch. An explicit future
+      // launch month always wins, irrespective of the local year convention.
+      if (!/^\d{4}$/.test(String(year)) || ![0, 1].includes(modelYearLead)) return false;
+      const now = Math.floor(current / 12);
+      return Number(year) >= now - years + 1 && Number(year) <= now + modelYearLead;
+    }
+    const first = Math.min(...months);
+    return first > current - years * 12 && first <= current;
+  }
+
+  function gridBounds(a, b) {
+    return { top: Math.min(a.row, b.row), bottom: Math.max(a.row, b.row),
+      left: Math.min(a.col, b.col), right: Math.max(a.col, b.col) };
+  }
+
+  function activateFilterTab(container, id, focusPane = false) {
+    const tabs = Array.from(container.querySelectorAll('.major-category-button'));
+    if (!tabs.some(tab => tab.dataset.categoryId === id)) return false;
+    for (const tab of tabs) {
+      const selected = tab.dataset.categoryId === id;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.className = 'major-category-button' + (selected ? ' active' : '');
+    }
+    for (const panel of container.querySelectorAll('.mobile-category-panel')) {
+      panel.hidden = panel.dataset.categoryId !== id;
+      if (!panel.hidden && focusPane) panel.focus?.({ preventScroll: true });
+    }
+    const pane = container.querySelectorAll('.minor-content-pane')[0];
+    if (pane) pane.scrollTop = 0;
+    return true;
+  }
+
+  function bindFilterTabs(container, activate) {
+    container.addEventListener('click', event => {
+      const tab = event.target.closest('.major-category-button');
+      if (tab) activate(tab.dataset.categoryId, false);
+    });
+    container.addEventListener('keydown', event => {
+      const tab = event.target.closest('.major-category-button');
+      if (!tab) return;
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        activate(tab.dataset.categoryId, true);
+      } else if (['ArrowUp','ArrowDown','Home','End'].includes(event.key)) {
+        const tabs = Array.from(container.querySelectorAll('.major-category-button'));
+        const i = tabs.indexOf(tab);
+        if (i < 0) return;
+        event.preventDefault();
+        const next = tabs[event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length-1 :
+          (i + (event.key === 'ArrowUp' ? -1 : 1) + tabs.length) % tabs.length];
+        activate(next.dataset.categoryId, false);
+        next.focus?.({ preventScroll: true });
+        next.scrollIntoView?.({ block: 'nearest' });
+      }
+    });
+  }
+
+  function updateFilterBadges(container, selected) {
+    for (const badge of container.querySelectorAll('.major-category-badge')) {
+      const count = badge.keys.filter(selected).length;
+      badge.textContent = String(count);
+      badge.hidden = !count;
+    }
+  }
+
   function withinBounds(values, lower, upper) {
     const min = String(lower ?? '').trim();
     const max = String(upper ?? '').trim();
@@ -330,6 +512,7 @@ const CarsCore = (() => {
       const layout = add(target, 'div', 'mobile-filter-layout');
       rail = add(layout, 'nav', 'major-category-rail');
       rail.setAttribute('role', 'tablist');
+      rail.setAttribute('aria-orientation', 'vertical');
       rail.setAttribute('aria-label', railLabel);
       pane = add(layout, 'div', 'minor-content-pane');
       pane.setAttribute('aria-label', paneLabel);
@@ -436,7 +619,7 @@ const CarsCore = (() => {
   [data-catalogue-layout] #centerConditionList > .condition-major-group { break-inside:avoid-column; }
   [data-catalogue-layout] #centerConditionList .center-condition-item { font-size:12px; gap:4px; margin:0 4px 4px 0; }
   [data-catalogue-layout] #centerConditionList .center-condition-item > label { padding:3px 6px; min-height:28px; }
-  [data-catalogue-layout] #centerConditionList .center-range-inputs input { width:64px; min-height:28px; padding:3px 4px; }
+  [data-catalogue-layout] #centerConditionList .center-range-inputs input { width:76px; min-height:28px; padding:3px 4px; }
   [data-catalogue-layout] .center-hero { padding:10px 12px; margin:6px 0; }
 }
 @media (max-width:720px) {
@@ -457,6 +640,8 @@ const CarsCore = (() => {
   [data-catalogue-layout] .card-list { order:6; }
   [data-catalogue-layout] .center-actions { order:7; }
 }
+[data-catalogue-layout] input[type=number][data-range-side] { appearance:auto; font-variant-numeric:tabular-nums; }
+[data-catalogue-layout] input[type=number][data-range-side]::-webkit-inner-spin-button { opacity:1; cursor:pointer; }
 `;
     doc.head.appendChild(sheet);
     shell.dataset.catalogueLayout = 'shared';
@@ -464,6 +649,9 @@ const CarsCore = (() => {
 
   return {
     filterLayout, renderFilterGroups, mountCatalogue,
+    activateFilterTab, bindFilterTabs, updateFilterBadges,
+    representativeStep, rangeBoundText, normalizeRangeBounds, rangeControls,
+    monthIndex, listingMonths, inListingWindow, gridBounds,
     groupEvidence, hasConflict, resolveAvailability, uniqueIndex, withinBounds, assessConditions, partitionMatches,
     subsetCounts, populatedFields, countReportedFields, compareByValue, groupRows, sortRows,
     splitEnumList, enumMembers, enumSetKey, matchesEnum, matchesAllChoices,
@@ -1527,32 +1715,20 @@ const basicColumns = ['trim','powertrain','drivetrain','city_noa','noa_status','
   'range_km','battery_kwh','usable_kwh','dc_kw','accel_s','energy_kwh_100km','minutes','window','charger_kw','safety','wheelbase_mm','boot_l',
   'around_camera','adaptive_cruise','heated_front','cooled_front','driver_memory','rain_sensor','auto_lights','source','registrations'];
 // Match the Chinese catalogue's calendar boundary even on an Australian device.
-function beijingMonth(now=new Date()) {
-  const local = new Date(now.getTime()+8*3600000);
-  return local.getUTCFullYear()*12 + local.getUTCMonth();
-}
+function beijingMonth(now) { return CarsCore.monthIndex(now,480); }
 function launchMonths(row) {
   const months=[];
   for (const entry of [row,...row.observations]) {
     for (const fields of [entry,entry.specs || {}]) {
       for (const key of ['launch_month','launch_date','listing_month','listing_date']) {
-        const text=String(fields[key] || '');
-        for (const m of text.matchAll(/(?:^|[^\d])((?:19|20)\d{2})\s*[.\/年-]\s*(0?[1-9]|1[0-2])(?!\d)/g)) {
-          months.push(Number(m[1])*12+Number(m[2])-1);
-        }
+        months.push(...CarsCore.listingMonths(fields[key]));
       }
     }
   }
   return months;
 }
 function keepListingMonth(row, current, months=launchMonths(row)) {
-  if (months.length) {
-    const first=Math.min(...months);
-    return first>current-36 && first<=current;
-  }
-  // Legacy snapshots without a launch month use a three-model-year floor.
-  // AU has no counterpart to the source-specific missing-year exception for Yiche.
-  return Number(row.model_year)>=Math.floor(current/12)-2;
+  return CarsCore.inListingWindow(current,months,row.model_year,{modelYearLead:1});
 }
 function shortRangeBev(row) {
   const specs=localFacts(row).map(o=>o.specs);
@@ -1678,12 +1854,12 @@ function setCommon(reset) {
   startOver();
   redraw();
 }
-function update(key,rule) {
+function update(key,rule,editingRange=false) {
   relaxationHistory=[];
   if (rule) state.filters[key] = rule;
   else delete state.filters[key];
   startOver();
-  render();
+  render(editingRange);
 }
 function filterText(key,rule,i) {
   const f = byKey[key];
@@ -1783,18 +1959,7 @@ function renderCenterFilters() {
   activeCategory=CarsCore.renderFilterGroups(document,container,commonCategories(),{
     makeItem:conditionItem, mobile:mobile.matches, active:activeCategory,
     caption:(el,item)=>label(el,item.en,item.zh),
-    railLabel:plain('Categories','筛选大类'),paneLabel:plain('Filters','筛选具体条件'),
-    onTab:(id,panel)=>{
-      activeCategory=id;
-      for (const tab of container.querySelectorAll('.major-category-button')) {
-        const selected=tab.dataset.categoryId===id;
-        tab.setAttribute('aria-selected',String(selected));
-        tab.classList.toggle('active',selected);
-      }
-      for (const item of container.querySelectorAll('.mobile-category-panel')) item.hidden=item!==panel;
-      panel.parentNode.scrollTop=0;
-      panel.focus({preventScroll:true});
-    }
+    railLabel:plain('Categories','筛选大类'),paneLabel:plain('Filters','筛选具体条件')
   });
 }
 function syncConditions() {
@@ -1805,13 +1970,16 @@ function syncConditions() {
   }
   for (const el of document.querySelectorAll('[data-bound]')) {
     const [key,side] = el.dataset.bound.split('-');
-    if (document.activeElement!==el) el.value = state.filters[key]?.[side] || '';
+    const value = state.filters[key]?.[side] ?? '';
+    if (document.activeElement!==el && el.value!==value) el.value=value;
+    if (side==='max') {
+      const min=el.parentNode.querySelector('[data-range-side=min]');
+      if (min!==document.activeElement && el!==document.activeElement) {
+        ranges.sync(min,el,rangeCap(key,el.closest('.center-condition-item')),{min:min.value,max:el.value});
+      }
+    }
   }
-  for (const badge of document.querySelectorAll('.major-category-badge')) {
-    const total = badge.keys.filter(k=>state.filters[k]).length;
-    badge.hidden = !total;
-    badge.textContent = total;
-  }
+  CarsCore.updateFilterBadges($('#centerConditionList'),key=>state.filters[key]);
   const chosen = Object.entries(state.filters);
   $('#selectedTags').replaceChildren(...chosen.map(([key,r])=>tag(key,r)));
   const advanced = chosen.filter(([k,r])=>!r.core);
@@ -1834,30 +2002,48 @@ function syncConditions() {
   segment($('#saleScopeOnSale'),state.saleScope==='onSale');
   segment($('#saleScopeAll'),state.saleScope==='all');
 }
-function bindRange(box, f, core=false) {
-  const rule = state.filters[f.key];
-  const wrap = element('div');
-  wrap.className = 'center-range-inputs';
-  const inputs = ['min','max'].map((side,i) => {
-    const el = element('input');
-    el.type = 'number';
-    el.step = 'any';
-    el.min = '0';
-    el.inputMode = 'decimal';
-    el.placeholder = lang==='zh' ? (i?'最大':'最小') : (i?'Max':'Min');
-    el.setAttribute('aria-label', plain(f.en + (i?' maximum':' minimum'), f.zh + (i?'上限':'下限')));
-    el.value = rule?.op === 'range' ? rule[side] : '';
-    if (core && f.key === 'accel_s') el.max = '10';
-    el.dataset.bound = f.key + '-' + side;
-    el.oninput = () => {
-      if (el.max && Number(el.value) > Number(el.max)) el.value = el.max;
-      for (const other of document.querySelectorAll('[data-bound="'+el.dataset.bound+'"]')) other.value = el.value;
-      const [min,max] = inputs.map(input => input.value);
-      update(f.key, min || max ? {op:'range',min,max,core} : null);
+const ranges=CarsCore.rangeControls({
+  rows:()=>rows,
+  read:(item,key)=>item.values[key],
+  floor:0,
+  messages:(key,side)=>{
+    if (!key) return {
+      invalid:plain('Enter a number','请输入有效数值'),
+      inverted:lo=>plain('Maximum must be at least '+lo,'上限不能小于下限 '+lo)
     };
-    return el;
+    const f=byKey[key], high=side==='max';
+    return {
+      placeholder:lang==='zh' ? (high?'最大':'最小') : (high?'Max':'Min'),
+      label:plain(f.en+(high?' maximum':' minimum'),f.zh+(high?'上限':'下限'))
+    };
+  }
+});
+function rangeCap(key,central) {
+  return central && key==='accel_s' ? 10 : null;
+}
+function rangeInputs(f,rule,cap,live) {
+  const values=['min','max'].map(side=>{
+    const node=ranges.configure(element('input'), f.key, side);
+    node.value=rule?.op==='range' ? rule[side] ?? '' : '';
+    if (live) node.dataset.bound=f.key+'-'+side;
+    const edit=commit=>{
+      const {min,max}=ranges.apply(...values,'','',side,cap,commit);
+      if (live) live(min,max);
+    };
+    node.oninput=()=>edit(false);
+    node.onchange=()=>edit(true);
+    node.onkeydown=e=>{if (e.key==='Enter') edit(true);};
+    return node;
   });
-  wrap.append(inputs[0], element('span','–'),inputs[1]);
+  ranges.sync(...values,cap,{min:values[0].value,max:values[1].value});
+  return values;
+}
+function bindRange(box,f,core=false) {
+  const wrap=part('div','center-range-inputs');
+  const inputs=rangeInputs(f,state.filters[f.key],rangeCap(f.key,core),(min,max)=>{
+    update(f.key,min || max ? {op:'range',min,max,core} : null,true);
+  });
+  wrap.append(inputs[0],element('span','–'),inputs[1]);
   box.append(wrap);
 }
 function menu(items, value, title, change) {
@@ -2079,10 +2265,8 @@ function compactClass(key) {
   return key==='trim' ? 'sku' : key==='make' ? 'col-compact-brand' : key==='model' ? 'col-compact-series'
     : byKey[key].number ? 'col-compact-range' : '';
 }
-let tableEpoch=0;
-function gridBounds(a,b) {
-  return {top:Math.min(a.row,b.row),bottom:Math.max(a.row,b.row),left:Math.min(a.col,b.col),right:Math.max(a.col,b.col)};
-}
+let tableEpoch=0, tableColumns=null;
+const gridBounds=CarsCore.gridBounds;
 function gridText(text) {
   const value=/^[\s]*[=+@-]/.test(text) ? "'"+text : text;
   return /[\t\r\n"]/.test(value) ? '"'+value.replaceAll('"','""')+'"' : value;
@@ -2138,12 +2322,7 @@ function bindCellSelection() {
   return reset;
 }
 let clearCells;
-function renderTable(columns) {
-  const wrap = $('#tableWrap');
-  const head = $('#tableHead');
-  const prevX = wrap.scrollLeft;
-  const active = document.activeElement;
-  const focusKey = head.contains(active) && active.dataset.bound;
+function renderTableHeader(columns,head) {
   const namesRow = part('tr','table-column-row');
   const filterRow = part('tr','filter-row');
   for (const f of columns) {
@@ -2167,7 +2346,6 @@ function renderTable(columns) {
       filter.firstChild.querySelector('span').remove();
       for (const el of filter.querySelectorAll('input')) {
         el.className='filter-input';
-        el.placeholder=lang==='zh' ? (el.dataset.bound.endsWith('-min')?'最小':'最大') : (el.dataset.bound.endsWith('-min')?'Min':'Max');
       }
     } else {
       const rule = state.filters[f.key];
@@ -2180,6 +2358,17 @@ function renderTable(columns) {
     filterRow.append(filter);
   }
   head.replaceChildren(groupHead(columns,0),groupHead(columns,1),namesRow,filterRow);
+}
+// Keep the live number input mounted while the results change. Replacing it
+// mid-edit drops partial decimals, focus and held native spinner presses.
+function renderTable(columns,editingRange) {
+  const wrap=$('#tableWrap'), head=$('#tableHead'), prevX=wrap.scrollLeft;
+  const active=document.activeElement;
+  const focusKey=!editingRange && head.contains(active) && active.dataset.bound;
+  if (!editingRange) {
+    renderTableHeader(columns,head);
+    tableColumns=columns;
+  }
   const per = allRows ? Math.max(1,matches.length) : pageSize;
   const pages = Math.max(1,Math.ceil(matches.length/per));
   page=Math.min(pages,Math.max(1,page));
@@ -2209,7 +2398,7 @@ function renderTable(columns) {
     if (offset<slice.length) requestAnimationFrame(appendBatch);
   }
   appendBatch();
-  $('#carTable').hidden = !matches.length;
+  $('#carTable').hidden = !columns.length;
   $('#emptyState').hidden = !!matches.length;
   $('#pager').hidden = allRows || pages<=1;
   $('#prevPage').disabled=page<=1;
@@ -2333,14 +2522,7 @@ function renderFieldEditor() {
     input.value = rule?.value || '';
     input.placeholder = plain('Keyword','包含关键字');
     input.setAttribute('aria-label',input.placeholder);
-    const values = ['min','max'].map((side,i)=>{
-      const node=element('input');
-      node.type='number';node.step='any';node.min='0';
-      node.placeholder=i ? plain('Max','最大') : plain('Min','最小');
-      node.setAttribute('aria-label',node.placeholder);
-      node.value=rule?.[side] || '';
-      return node;
-    });
+    const values=op==='range' ? rangeInputs(field,rule,null,null) : [];
     entry.replaceChildren();
     if (op==='range') entry.append(...values);
     else if (op==='any') {
@@ -2354,7 +2536,7 @@ function renderFieldEditor() {
     const apply = ()=>{
       let value;
       if (op==='range') {
-        const [min,max]=values.map(el=>el.value);
+        const {min,max}=ranges.apply(...values,'','','',null,true);
         value = min || max ? {op,min,max} : null;
       } else if (op==='any') value = draft.length ? {op,values:draft} : null;
       else if (op==='present'||op==='missing') value={op};
@@ -3449,7 +3631,7 @@ function overview(columns) {
   else ui('mobileViewResults','Adjust filters','调整筛选条件');
   updateStatus();
 }
-function render() {
+function render(editingRange=false) {
   tableEpoch++;
   clearCells?.();
   $('#enumPopup').hidden=true;
@@ -3459,11 +3641,15 @@ function render() {
   oneMissing=review;
   renderEvidence(gaps);
   modelGroups=groupModels(matches,state.cardOrder);
-  const columns=visibleColumns();
+  // Sparse columns can vanish when the match set shrinks. Keep rows and
+  // headers on the same snapshot until focus leaves the filter row.
+  const keepHeader=editingRange===true && mode==='table' && tableColumns!==null &&
+    $('#tableHead').contains(document.activeElement);
+  const columns=keepHeader ? tableColumns : visibleColumns();
   overview(columns);
   comparison();
   if (mode==='center') showCards();
-  else renderTable(columns);
+  else renderTable(columns,keepHeader);
 }
 function updateLayout() {
   const isTable=mode==='table';
@@ -3607,6 +3793,10 @@ function switchView(next) {
 }
 function setup(catalogue) {
   CarsCore.mountCatalogue(document);
+  const controls=$('#centerConditionList');
+  CarsCore.bindFilterTabs(controls,(id,focus)=>{
+    if (CarsCore.activateFilterTab(controls,id,focus)) activeCategory=id;
+  });
   data=catalogue;
   $('#fieldCoverage').ontoggle=showCoverage;
   $('#focusReview').ontoggle=showCoverage;
@@ -3690,6 +3880,14 @@ function setup(catalogue) {
   });
   resize.observe($('.topbar'));
   resize.observe($('#tableHead'));
+  $('#tableHead').addEventListener('focusout', event=>{
+    if (!event.target.dataset.bound) return;
+    requestAnimationFrame(()=>{
+      if (mode!=='table' || $('#tableHead').contains(document.activeElement) || !tableColumns) return;
+      const next=visibleColumns();
+      if (next.length!==tableColumns.length || next.some((field,i)=>field!==tableColumns[i])) render();
+    });
+  });
 }
 // Keep the unsealed path for local demos. Production pins the byte stream in the page.
 function catalogueRequest(start=0) {
