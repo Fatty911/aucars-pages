@@ -1952,11 +1952,26 @@ function localFacts(row,verified=reviewedFacts(row)) {
     ['carexpert','carsales'].includes(o.source) && !local.some(v=>v.source===o.source));
   return verified.length||linked.length ? local.concat(linked,verified) : local;
 }
+// Project only explicit local readings. A CVT's simulated ratios and a
+// model year alone do not establish a gear count or a launch month.
+function localSpecs(observation) {
+  if (overseas(observation)) return observation;
+  const s=observation.specs;
+  const gears=/^([1-9]|1[0-9])(?:AT|MT|DCT|-speed(?: auto(?:matic)?| manual| DCT| reduction)?)$/i.exec(s.transmission);
+  const count=gears ? Number(gears[1]) : /^single-speed$/i.test(s.transmission) ? 1 : null;
+  const month=/^20\d\d-(?:0[1-9]|1[0-2])$/.test(observation.launch_month);
+  if ((!count || valid(s.gear_count)) && (!month || valid(s.launch_month))) return observation;
+  const specs={...s};
+  if (count && !valid(s.gear_count)) specs.gear_count=count;
+  if (month && !valid(s.launch_month)) specs.launch_month=observation.launch_month;
+  return {...observation,specs};
+}
 function reviewCatalogue(catalogue,today=urbanToday()) {
   evidenceDay=today;
   catalogue.variants=catalogue.variants.map(localVariant).filter(v=>v.observations.length);
   const checks=new Map((catalogue.urban_checks || []).map(c=>[norm(c.make+'|'+c.model),c]));
   for (const v of catalogue.variants) {
+    v.observations=v.observations.map(localSpecs);
     delete v.urbanReview;
     const review=!catalogue.demo && urbanReview(v,catalogue.market,today);
     if (!review) continue;
@@ -2037,6 +2052,13 @@ const brands = {
   XPENG:'小鹏', ZEEKR:'极氪'
 };
 const meanings = {
+  PMSM:'永磁同步电机',
+  'Electric power assist':'电动助力','Ventilated disc':'通风盘式','Solid disc':'实心盘式',Drum:'鼓式',
+  'Temporary steel spare':'非全尺寸钢制备胎','Tyre inflation kit':'轮胎充气套件','Tyre repair kit':'补胎套件',
+  'Multi-point injection':'多点电喷','Direct injection':'缸内直喷','Common rail direct injection':'共轨直喷',
+  Inline:'直列',DOHC:'双顶置凸轮轴','Euro 5':'欧五','Driver side front':'驾驶员侧前方',
+  'Driver side rear':'驾驶员侧后方','Via compatible adaptor':'通过兼容转接器',
+  NMC:'镍锰钴三元锂',LFP:'磷酸铁锂','Lithium-ion':'锂离子','Ternary lithium':'三元锂',Pouch:'软包',
   'Optional':'选装', 'Subscription required':'需有效订阅', 'Not yet available in AU':'澳洲尚未开放',
   'On sale':'在售', 'Package only':'仅为选装包',
   'CarExpert':'CarExpert 澳洲车型库','carsales':'carsales 澳洲车型库','CarsGuide':'CarsGuide 澳洲车型库',
@@ -2130,6 +2152,109 @@ const groups = [
   ['Exterior & access','外观与进出'], ['Seats & climate','座椅与空调'], ['Cabin technology','座舱与多媒体']
 ];
 const definitions = [
+  ['roof_load_kg',6,'Roof load (kg)','车顶载荷（千克）',1],
+  ['motor_type',2,'Motor type','驱动电机类型'],
+  ['launch_month',0,'Launch month','上市月份'],
+  ['cylinder_layout',2,'Cylinder arrangement','气缸排列'],
+  ['valve_train',2,'Valve train','配气机构'],
+  ['valve_count',2,'Valves','气门总数',1],
+  ['fuel_injection',2,'Fuel injection','供油方式'],
+  ['engine_power_rpm_min',2,'Peak power at (rpm)','最大功率转速（起始，转/分）',1],
+  ['engine_power_rpm_max',2,'Peak power band ends (rpm)','最大功率转速上限（转/分）',1],
+  ['engine_torque_rpm_min',2,'Peak torque at (rpm)','最大扭矩转速（起始，转/分）',1],
+  ['engine_torque_rpm_max',2,'Peak torque band ends (rpm)','最大扭矩转速上限（转/分）',1],
+  ['min_ron',2,'Petrol octane (RON)','汽油标号（RON）',1],
+  ['emissions_standard',2,'Emissions standard','排放标准'],
+  ['fuel_charge_sustaining_l_100km',2,'Charge sustaining (L/100 km)','保电工况百公里油耗（升）',1],
+  ['fuel_low_charge_l_100km',2,'Low charge (L/100 km)','低电量百公里油耗（升）',1],
+  ['range_nedc_km',2,'EV range · NEDC (km)','NEDC 纯电续航（公里）',1],
+  ['range_wltp_km',2,'EV range · WLTP (km)','WLTP 纯电续航（公里）',1],
+  ['front_motor_kw',2,'Front motor (kW)','前电机功率（千瓦）',1],
+  ['front_motor_nm',2,'Front motor (Nm)','前电机扭矩（牛米）',1],
+  ['battery_type',2,'Traction battery chemistry','动力电池类型'],
+  ['cell_format',2,'Cell format','电芯封装形式'],
+  ['battery_mass_kg',2,'Traction battery weight (kg)','动力电池重量（千克）',1],
+  ['battery_ah',2,'Traction battery (Ah)','动力电池容量（安时）',1],
+  ['aux_ah',2,'12 V battery (Ah)','12 伏辅助电池容量（安时）',1],
+  ['ac_port',3,'AC connector','交流充电接口'],
+  ['dc_port',3,'DC connector','直流充电接口'],
+  ['port_location',3,'Charge port location','充电口位置'],
+  ['ac_single_kw',3,'Single-phase AC (kW)','单相交流充电功率（千瓦）',1],
+  ['dc_50_minutes',3,'10–80% on 50 kW DC (min)','50 千瓦直流桩 10–80% 充电时间（分钟）',1],
+  ['dc_350_minutes',3,'10–80% on 350 kW DC (min)','350 千瓦直流桩 10–80% 充电时间（分钟）',1],
+  ['battery_preheat',3,'Battery preheating','电池预热'],
+  ['scheduled_charging',3,'Scheduled charging','预约充电'],
+  ['charge_indicator',3,'External charge indicator','车外充电状态指示灯'],
+  ['utility_mode',3,'Utility mode','驻车用电模式'],
+  ['v2l_kw',3,'V2L output (kW)','对外放电功率（千瓦）',1],
+  ['v2l_socket',3,'Cabin V2L socket','车内交流放电插座'],
+  ['v2l_adaptor',3,'External V2L adaptor','车外放电转接器'],
+  ['front_track_mm',6,'Front track (mm)','前轮距（毫米）',1],
+  ['rear_track_mm',6,'Rear track (mm)','后轮距（毫米）',1],
+  ['unladen_clearance_mm',6,'Unladen clearance (mm)','空载离地间隙（毫米）',1],
+  ['wading_mm',6,'Wading depth (mm)','涉水深度（毫米）',1],
+  ['approach_deg',6,'Approach angle (°)','接近角（度）',1],
+  ['departure_deg',6,'Departure angle (°)','离去角（度）',1],
+  ['breakover_deg',6,'Breakover angle (°)','纵向通过角（度）',1],
+  ['payload_kg',6,'Payload (kg)','有效载荷（千克）',1],
+  ['gcm_kg',6,'Gross combination mass (kg)','最大组合总质量（千克）',1],
+  ['front_gawr_kg',6,'Front axle rating (kg)','前轴额定载荷（千克）',1],
+  ['rear_gawr_kg',6,'Rear axle rating (kg)','后轴额定载荷（千克）',1],
+  ['towball_kg',6,'Max towball download (kg)','拖车球最大垂直载荷（千克）',1],
+  ['roof_rails',6,'Roof rails','车顶行李架'],
+  ['gear_count',7,'Forward gears','前进挡数',1],
+  ['final_drive_ratio',7,'Final drive ratio','主减速比',1],
+  ['reverse_ratio',7,'Reverse gear ratio','倒挡传动比',1],
+  ['steering_assist',7,'Steering assistance','转向助力'],
+  ['steering_turns',7,'Steering turns lock to lock','方向盘锁止到锁止圈数',1],
+  ['front_brake_type',7,'Front brakes','前制动器类型'],
+  ['rear_brake_type',7,'Rear brakes','后制动器类型'],
+  ['brake_by_wire',7,'Brake by wire','线控制动'],
+  ['shift_wire',7,'Electronic gear selector','电子换挡'],
+  ['shift_paddles',7,'Paddle shifters','方向盘换挡拨片'],
+  ['regen_paddles',7,'Regeneration control paddles','动能回收拨片'],
+  ['smart_regen',7,'Smart regenerative braking','智能动能回收'],
+  ['single_pedal',7,'One-pedal driving','单踏板驾驶'],
+  ['spare_type',7,'Spare wheel or repair kit','备胎或补胎方案'],
+  ['hill_start',4,'Hill start assist','上坡辅助'],
+  ['hill_descent',4,'Downhill brake control','陡坡缓降'],
+  ['trailer_stability',4,'Trailer stability assist','拖车稳定辅助'],
+  ['vsm',4,'Vehicle stability management','车辆稳定管理系统'],
+  ['impact_unlock',4,'Unlock on impact','碰撞自动解锁'],
+  ['door_warning',4,'Door open warning','车门未关提醒'],
+  ['belt_warning_all',4,'All-seat belt reminders','全车安全带未系提醒'],
+  ['seatbelt_adjust',4,'Height-adjustable front belts','前排安全带高度调节'],
+  ['front_pretension',4,'Front belt pretensioners with load limiters','前排预紧限力式安全带'],
+  ['side_impact_beams',4,'Front and rear door beams','前后车门防撞梁'],
+  ['steering_vibration',8,'Steering wheel haptic alerts','方向盘振动提醒'],
+  ['speed_lock',9,'Speed-sensitive locking','行车自动落锁'],
+  ['immobiliser',9,'Engine immobiliser','电子防盗锁止'],
+  ['alarm',9,'Burglar alarm','防盗报警器'],
+  ['turn_mirrors',9,'Mirror turn indicators','外后视镜转向灯'],
+  ['follow_home',9,'Headlight escort','大灯延时关闭'],
+  ['dimming_mirror',9,'Auto-dimming interior mirror','内后视镜自动防眩目'],
+  ['folding_mirrors',9,'Power folding mirrors','外后视镜电动折叠'],
+  ['power_windows',9,'Front and rear power windows','前后电动车窗'],
+  ['front_auto_windows',9,'Front one-touch safety windows','前排一键升降防夹车窗'],
+  ['acoustic_windscreen',9,'Acoustic windscreen','隔音前风挡'],
+  ['solar_front_glass',9,'Solar glass, front','前排隔热玻璃'],
+  ['rear_defrost',9,'Heated rear window','后窗除霜'],
+  ['rear_wiper',9,'Rear wiper and washer','后雨刷及洗涤器'],
+  ['frunk_l',10,'Front luggage compartment (L)','前备箱容积（升）',1],
+  ['split_rear',10,'60:40 folding rear seat','后排座椅 6:4 放倒'],
+  ['second_armrest',10,'Rear centre armrest','后排中央扶手'],
+  ['storage_armrest',10,'Front centre armrest','前排中央扶手'],
+  ['seat_pockets',10,'Front seatback pockets','前排座椅背袋'],
+  ['air_defog',10,'Automatic windscreen defogging','前风挡自动除雾'],
+  ['sports_pedals',11,'Alloy sports pedals','合金运动踏板'],
+  ['vanity_lights',11,'Illuminated vanity mirrors','化妆镜照明'],
+  ['ambient_lights',11,'Ambient lighting','车内氛围灯'],
+  ['ota',11,'Over-the-air updates','OTA 远程升级'],
+  ['audio_controls',11,'Steering wheel audio controls','方向盘音响控制'],
+  ['voice_control',11,'Voice recognition','语音识别'],
+  ['radio',11,'AM/FM radio','AM/FM 收音机'],
+  ['front_usb_c',11,'Front USB-C charging','前排 USB-C 充电'],
+  ['rear_usb_c',11,'Second-row USB-C charging','第二排 USB-C 充电'],
   ['paint_colours',9,'Exterior colours','车漆颜色'],
   ['paint_fees',1,'Paint surcharges (AUD)','车漆加价（澳元）'],
   ['boot_method',6,'Boot measurement method','行李厢测量标准'],
@@ -2629,36 +2754,36 @@ function explainFilters(source,config) {
 // Match the public crawl_cars page hierarchy, retaining AU field names and units.
 const hierarchy = [
   ['Basic information','基本信息',[
-    ['Vehicle identity','车型身份','trim make model model_year grade body seats coverage count source sources'],
+    ['Vehicle identity','车型身份','trim make model model_year grade body seats coverage count source sources launch_month'],
     ['Pricing','价格与销售','msrp drive price_basis price_location ex_lct_aud service_5yr_aud da_nsw da_vic da_qld da_wa da_sa da_tas da_act da_nt'],
     ['Paint & availability','车漆与地区','paint_colours paint_fees sales_region_note'],
     ['Warranty','保修条件','vehicle_warranty battery_warranty']]],
   ['Powertrain','动力参数',[
-    ['Acceleration','加速性能','accel_s'],['Range','续航里程','range_km test_cycle'],
+    ['Acceleration','加速性能','accel_s'],['Range','续航里程','range_km test_cycle range_nedc_km range_wltp_km'],
     ['Top speed','最高车速','top_kmh'],['Energy type','动力与能源','powertrain'],
-    ['Engine','发动机','displacement_cc cylinders engine_l turbo power_hp bore_mm stroke_mm compression engine_kw torque_nm'],
-    ['Motors & output','电机及系统功率','power_kw motor_kw motor_nm rear_motor_kw gross_kwh usable_kwh rear_motor_nm system_kw system_nm battery_kwh battery_v'],
-    ['Efficiency','能耗与排放','fuel_l_100km urban_l extra_l tank_l co2 energy_kwh_100km'],
-    ['Charging','充电','minutes window from_pct ac_kw dc_kw v2l to_pct charger_kw charger_v added_km charge']]],
+    ['Engine','发动机','displacement_cc cylinders engine_l turbo power_hp bore_mm stroke_mm compression engine_kw torque_nm cylinder_layout valve_train valve_count fuel_injection engine_power_rpm_min engine_power_rpm_max engine_torque_rpm_min engine_torque_rpm_max'],
+    ['Motors & output','电机及系统功率','power_kw motor_type motor_kw motor_nm rear_motor_kw gross_kwh usable_kwh rear_motor_nm system_kw system_nm battery_kwh battery_v front_motor_kw front_motor_nm battery_type cell_format battery_mass_kg battery_ah aux_ah'],
+    ['Efficiency','能耗与排放','fuel_l_100km urban_l extra_l tank_l co2 energy_kwh_100km min_ron emissions_standard fuel_charge_sustaining_l_100km fuel_low_charge_l_100km'],
+    ['Charging','充电','minutes window from_pct ac_kw dc_kw v2l to_pct charger_kw charger_v added_km charge ac_port dc_port port_location ac_single_kw dc_50_minutes dc_350_minutes battery_preheat scheduled_charging charge_indicator utility_mode v2l_kw v2l_socket v2l_adaptor']]],
   ['Driver assistance','辅助/操控',[
-    ['Intelligent driving','智能驾驶','city_noa noa_status noa_system noa_monthly noa_sources noa_ai adaptive_cruise lane_keep lane_follow blind_assist blind_detect speed_assist fatigue_alert cabin_camera'],
-    ['Safety & braking','安全与制动辅助','sentry pressure_display tpms pedestrian_aeb aeb abs esc multi_brake rear_cross reverse_brake exit_warning child_lock isofix front_airbags side_airbags curtain centre_airbag knee_airbag'],
+    ['Intelligent driving','智能驾驶','city_noa noa_status noa_system noa_monthly noa_sources noa_ai adaptive_cruise lane_keep lane_follow blind_assist blind_detect speed_assist fatigue_alert cabin_camera steering_vibration'],
+    ['Safety & braking','安全与制动辅助','sentry pressure_display tpms pedestrian_aeb aeb abs esc multi_brake rear_cross reverse_brake exit_warning child_lock isofix front_airbags side_airbags curtain centre_airbag knee_airbag hill_start hill_descent trailer_stability vsm impact_unlock door_warning belt_warning_all seatbelt_adjust front_pretension side_impact_beams'],
     ['Parking','泊车辅助','parking_sensors side_sensors around_camera blind_camera rear_camera remote_park connected_camera event_camera'],
     ['Crash testing','碰撞测试','rating stars rating_year van_score safety ancap_status ancap_scope ancap_period ancap_result']]],
   ['Exterior & security','外部/防盗',[
-    ['Remote access','远程 / 钥匙','remote_start remote_climate app_control phone_key mobile_key smart_key remote_lock keyless_entry key_types'],
-    ['Body & equipment','车身与外部配置','length_mm height_mm kerb_kg drag_cd drag_cd_digital width_mm wheelbase_mm clearance_mm tare_kg min_kerb_kg max_kerb_kg reported_mass_kg gvm_kg braked_kg unbraked_kg powered_boot sliding_doors sunroof roof_glass']]],
+    ['Remote access','远程 / 钥匙','remote_start remote_climate app_control phone_key mobile_key smart_key remote_lock keyless_entry key_types speed_lock immobiliser alarm'],
+    ['Body & equipment','车身与外部配置','length_mm height_mm kerb_kg drag_cd drag_cd_digital width_mm wheelbase_mm clearance_mm tare_kg min_kerb_kg max_kerb_kg reported_mass_kg gvm_kg braked_kg unbraked_kg powered_boot sliding_doors sunroof roof_glass front_track_mm rear_track_mm unladen_clearance_mm wading_mm approach_deg departure_deg breakover_deg payload_kg gcm_kg front_gawr_kg rear_gawr_kg towball_kg roof_rails roof_load_kg']]],
   ['Seats','座椅',[
-    ['Seat memory','座椅记忆','driver_memory'],['Seats & space','座椅与空间','flat_front driver_electric passenger_electric power_seat heated_seats ventilated_seats massage_seats heated_front heated_rear cooled_front boot_l boot_five_l boot_folded_l boot_method']]],
-  ['Lighting','灯光',[['Exterior lights','灯光功能','auto_lights high_beam day_lights led_headlights fog_led']]],
+    ['Seat memory','座椅记忆','driver_memory'],['Seats & space','座椅与空间','flat_front driver_electric passenger_electric power_seat heated_seats ventilated_seats massage_seats heated_front heated_rear cooled_front boot_l boot_five_l boot_folded_l boot_method frunk_l split_rear second_armrest storage_armrest seat_pockets']]],
+  ['Lighting','灯光',[['Exterior lights','灯光功能','auto_lights high_beam day_lights led_headlights fog_led turn_mirrors follow_home']]],
   ['Glass & mirrors','玻璃/视镜',[
-    ['Mirrors','后视镜','mirror_memory heated_mirror'],['Wipers','雨刷','rain_sensor'],['Glazing','车窗','privacy_glass sun_blinds']]],
+    ['Mirrors','后视镜','mirror_memory heated_mirror dimming_mirror folding_mirrors'],['Wipers','雨刷','rain_sensor rear_wiper'],['Glazing','车窗','privacy_glass sun_blinds power_windows front_auto_windows acoustic_windscreen solar_front_glass rear_defrost']]],
   ['Chassis','底盘与操控',[
-    ['Driving & braking','行驶与制动','drivetrain rear_steer turn_radius_m transmission front_axle rear_axle front_disc rear_disc tow_hitch parking_brake auto_hold'],
-    ['Wheels & tyres','车轮与轮胎','tyre_mm profile_pct wheel_in']]],
+    ['Driving & braking','行驶与制动','drivetrain rear_steer turn_radius_m transmission front_axle rear_axle front_disc rear_disc tow_hitch parking_brake auto_hold gear_count final_drive_ratio reverse_ratio steering_assist steering_turns front_brake_type rear_brake_type brake_by_wire shift_wire shift_paddles regen_paddles smart_regen single_pedal'],
+    ['Wheels & tyres','车轮与轮胎','tyre_mm profile_pct wheel_in spare_type']]],
   ['Interior & comfort','内饰与舒适',[
-    ['Climate control','空调与空气','bev_heat_pump dual_climate rear_climate rear_vents heated_wheel'],
-    ['Cabin & media','座舱与多媒体','hud wireless_charging carplay android dab connected_services apple_carplay android_auto premium_audio navigation speakers large_screen']]],
+    ['Climate control','空调与空气','bev_heat_pump dual_climate rear_climate rear_vents heated_wheel air_defog'],
+    ['Cabin & media','座舱与多媒体','hud wireless_charging carplay android dab connected_services apple_carplay android_auto premium_audio navigation speakers large_screen sports_pedals vanity_lights ambient_lights ota audio_controls voice_control radio front_usb_c rear_usb_c']]],
   ['Registrations','在册车辆',[
     ['Fleet composition','登记统计','built fuels registrations total']]]
 ];
@@ -4309,8 +4434,9 @@ const coverageExclusions=new Set(['trim','make','model','model_year','registrati
 function* coverageItems(items) {
   for (const item of items) {
     const extra=reviewedFacts(item.row);
-    const reported=localFacts(item.row,extra).filter(o=>Object.hasOwn(summarySourceLabels,o.source));
-    yield {item,reported,extra};
+    const base=localFacts(item.row,[]);
+    const reported=base.filter(o=>Object.hasOwn(summarySourceLabels,o.source));
+    yield {item,reported,base,extra};
   }
 }
 function reportsField({specs},key) {
@@ -4323,7 +4449,7 @@ function coverageRows(items,full=false) {
   const keys=full ? definitions.map(f=>f.key).filter(k=>!coverageExclusions.has(k)) : Object.keys(initial);
   const stats=CarsCore.fieldCoverage(coverageItems(items),keys,{
     applicable:({item},key)=>applicable(item,key),
-    classify({item,reported,extra},key) {
+    classify({item,reported,base,extra},key) {
       const {row}=item;
       if (!item.values[key]?.length) {
         return row.reference_observations?.some(o=>reportsField(o,key)) ? {flags:['reference']} : null;
@@ -4332,6 +4458,11 @@ function coverageRows(items,full=false) {
       if (initial[key] && assess(item,[[key,initial[key]]])) flags.push('met');
       if (item.audit?.[key]==='conflict') flags.push('conflicts');
       for (const o of reported) if (reportsField(o,key)) flags.push(o.source);
+      // Count a variant once, even when several grade documents agree.
+      if (extra.length && !base.some(o=>reportsField(o,key)) &&
+          !valid(row.urbanReview?.specs?.[key]) &&
+          extra.some(o=>o.sha256 && row.manufacturer_evidence?.includes(o) && reportsField(o,key)) &&
+          !extra.some(o=>!row.manufacturer_evidence?.includes(o) && reportsField(o,key))) flags.push('sheetOnly');
       if (extra.some(o=>reportsField(o,key)) || (urbanFields.has(key) && valid(row.urbanReview?.specs?.[key]))) flags.push('other');
       return {observed:true,flags};
     }
@@ -4339,6 +4470,13 @@ function coverageRows(items,full=false) {
   return stats.map(({field:key,total,observed:known,counts})=>({
     key,total,known,met:0,reference:0,carexpert:0,carsales:0,carfitt:0,other:0,conflicts:0,...counts
   })).sort((a,b)=>a.known/(a.total||1)-b.known/(b.total||1));
+}
+function coverageProfile(fields, variants) {
+  const reported=fields.filter(f=>f.known>0);
+  const known=reported.reduce((sum,f)=>sum+f.known,0);
+  const sheetOnly=reported.reduce((sum,f)=>sum+(f.sheetOnly||0),0);
+  return {reported:reported.length,known,sheetOnly,mean:variants?known/variants:0,
+    majority:reported.filter(f=>f.known*2>=variants).length};
 }
 const focusFields=['drag_cd','sentry','city_noa','phone_key'];
 const focusLabels={
@@ -4467,11 +4605,21 @@ function showCoverage() {
   const query=norm($('#coverageSearch').value);
   const header=element('thead'),line=element('tr'),body=element('tbody');
   for (const title of [['Parameter','参数'],['Known in AU','澳版已知'],['Meets default','达到默认要求'],['Missing','缺失'],
-    ['Overseas only','仅海外有值'],['CarExpert'],['carsales'],['CarFitt'],['AU checks','澳版专项'],['Conflicts','冲突']])
+    ['Overseas only','仅海外有值'],['CarExpert'],['carsales'],['CarFitt'],['AU checks','澳版专项'],['Sheet only','仅原表补齐'],['Conflicts','冲突']])
     line.append(bi('th',...title));
   header.append(line);
   const active=initialConditions();
-  for (const stat of coverageRows(pool,$('#coverageAll').checked || !!query)) {
+  const full=$('#coverageAll').checked || !!query;
+  const stats=coverageRows(pool,full);
+  const summary=$('#specCoverageSummary');
+  summary.hidden=!full;
+  if (full) {
+    const totals=coverageProfile(stats,pool.length);
+    summary.textContent=plain(
+      fmt(pool.length)+' variants · '+totals.reported+' fields with data · '+totals.mean.toFixed(1)+' per variant · '+fmt(totals.sheetOnly)+' cells supplied only by Australian documents',
+      fmt(pool.length)+' 个版本 · '+totals.reported+' 项有数据 · 平均每版 '+totals.mean.toFixed(1)+' 项 · 仅澳版原表补齐 '+fmt(totals.sheetOnly)+' 格');
+  }
+  for (const stat of stats) {
     const f=byKey[stat.key];
     if (query && !norm([f.en,f.zh,f.key].join(' ')).includes(query)) continue;
     const tr=element('tr'), cell=element('td');
@@ -4482,12 +4630,12 @@ function showCoverage() {
       bar.setAttribute('aria-label',plain(f.en,f.zh));cell.append(bar);
     }
     tr.append(bi('th',f.en,f.zh),cell);
-    for (const n of [active[stat.key]?stat.met:'—',stat.total-stat.known,stat.reference,stat.carexpert,stat.carsales,stat.carfitt,stat.other,stat.conflicts])
+    for (const n of [active[stat.key]?stat.met:'—',stat.total-stat.known,stat.reference,stat.carexpert,stat.carsales,stat.carfitt,stat.other,stat.sheetOnly||0,stat.conflicts])
       tr.append(element('td',String(n)));
     body.append(tr);
   }
   if (!body.childElementCount) {
-    const tr=element('tr'),cell=bi('td','No such parameter','找不到该参数');cell.colSpan=10;tr.append(cell);body.append(tr);
+    const tr=element('tr'),cell=bi('td','No such parameter','找不到该参数');cell.colSpan=line.childElementCount;tr.append(cell);body.append(tr);
   }
   $('#coverageTable').replaceChildren(header,body);
 }
