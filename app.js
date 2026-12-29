@@ -2051,7 +2051,12 @@ const brands = {
   SUZUKI:'铃木', TANK:'坦克', TESLA:'特斯拉', TOYOTA:'丰田', VOLKSWAGEN:'大众', VOLVO:'沃尔沃',
   XPENG:'小鹏', ZEEKR:'极氪'
 };
+const paintNames = {
+  White:'白色',Black:'黑色',Blue:'蓝色',Silver:'银色',Grey:'灰色',Red:'红色',Green:'绿色',
+  Orange:'橙色',Yellow:'黄色',Purple:'紫色',Beige:'米色',Brown:'棕色',Pink:'粉色'
+};
 const meanings = {
+  'Series hybrid':'串联混动','Range extender':'增程式','V':'V 型',
   PMSM:'永磁同步电机',
   'Electric power assist':'电动助力','Ventilated disc':'通风盘式','Solid disc':'实心盘式',Drum:'鼓式',
   'Temporary steel spare':'非全尺寸钢制备胎','Tyre inflation kit':'轮胎充气套件','Tyre repair kit':'补胎套件',
@@ -2088,6 +2093,7 @@ const priceTypes = {
 function words(key, value) {
   const en = String(value);
   if (en==='Announced update') return [en,'已公布更新计划，未确认推送'];
+  if (key==='paint_families') return [en,en.split(' | ').map(v=>paintNames[v] || v).join(' / ')];
   if (key==='ancap_status') return [en,en==='Unrated'?'未评级':'有评估报告'];
   if (key==='ancap_result') return [en,en.replace(/ stars$/, ' 星')];
   if (key==='ancap_scope' && en==='All variants') return [en,'全部版本'];
@@ -2152,6 +2158,12 @@ const groups = [
   ['Exterior & access','外观与进出'], ['Seats & climate','座椅与空调'], ['Cabin technology','座舱与多媒体']
 ];
 const definitions = [
+  ['paint_families',9,'Exterior colour family','外观色系'],
+  ['combustion_fuel',2,'Hybrid engine fuel','混动车发动机燃料'],
+  ['hybrid_architecture',2,'Hybrid architecture','混动架构'],
+  ['motor_count',2,'Drive motor count','驱动电机数量',1],
+  ['turbo_count',2,'Turbocharger count','涡轮增压器数量',1],
+  ['mild_hybrid_v',2,'Mild hybrid voltage (V)','轻混系统电压（伏）',1],
   ['roof_load_kg',6,'Roof load (kg)','车顶载荷（千克）',1],
   ['motor_type',2,'Motor type','驱动电机类型'],
   ['launch_month',0,'Launch month','上市月份'],
@@ -2599,7 +2611,7 @@ function entries(row, key, catalogue, observations=localFacts(row)) {
   return uniq(observations.flatMap(({specs:s}) => {
     if (key === 'msrp' || key === 'drive') return priceField(s)===key ? s.price_aud : [];
     if (key === 'key_types') return keyMembers(s.key_types);
-    if (key === 'paint_colours' || key === 'paint_fees') return s[key]?.split(' | ') || [];
+    if (key === 'paint_colours' || key === 'paint_fees' || key === 'paint_families') return s[key]?.split(' | ') || [];
     if (key === 'phone_key' && s.phone_key === undefined) {
       return hasStandardPhoneKeyType(s.key_types) ? 'Standard' : [];
     }
@@ -2756,13 +2768,13 @@ const hierarchy = [
   ['Basic information','基本信息',[
     ['Vehicle identity','车型身份','trim make model model_year grade body seats coverage count source sources launch_month'],
     ['Pricing','价格与销售','msrp drive price_basis price_location ex_lct_aud service_5yr_aud da_nsw da_vic da_qld da_wa da_sa da_tas da_act da_nt'],
-    ['Paint & availability','车漆与地区','paint_colours paint_fees sales_region_note'],
+    ['Paint & availability','车漆与地区','paint_colours paint_families paint_fees sales_region_note'],
     ['Warranty','保修条件','vehicle_warranty battery_warranty']]],
   ['Powertrain','动力参数',[
     ['Acceleration','加速性能','accel_s'],['Range','续航里程','range_km test_cycle range_nedc_km range_wltp_km'],
-    ['Top speed','最高车速','top_kmh'],['Energy type','动力与能源','powertrain'],
-    ['Engine','发动机','displacement_cc cylinders engine_l turbo power_hp bore_mm stroke_mm compression engine_kw torque_nm cylinder_layout valve_train valve_count fuel_injection engine_power_rpm_min engine_power_rpm_max engine_torque_rpm_min engine_torque_rpm_max'],
-    ['Motors & output','电机及系统功率','power_kw motor_type motor_kw motor_nm rear_motor_kw gross_kwh usable_kwh rear_motor_nm system_kw system_nm battery_kwh battery_v front_motor_kw front_motor_nm battery_type cell_format battery_mass_kg battery_ah aux_ah'],
+    ['Top speed','最高车速','top_kmh'],['Energy type','动力与能源','powertrain combustion_fuel hybrid_architecture mild_hybrid_v'],
+    ['Engine','发动机','displacement_cc cylinders engine_l turbo turbo_count power_hp bore_mm stroke_mm compression engine_kw torque_nm cylinder_layout valve_train valve_count fuel_injection engine_power_rpm_min engine_power_rpm_max engine_torque_rpm_min engine_torque_rpm_max'],
+    ['Motors & output','电机及系统功率','power_kw motor_type motor_count motor_kw motor_nm rear_motor_kw gross_kwh usable_kwh rear_motor_nm system_kw system_nm battery_kwh battery_v front_motor_kw front_motor_nm battery_type cell_format battery_mass_kg battery_ah aux_ah'],
     ['Efficiency','能耗与排放','fuel_l_100km urban_l extra_l tank_l co2 energy_kwh_100km min_ron emissions_standard fuel_charge_sustaining_l_100km fuel_low_charge_l_100km'],
     ['Charging','充电','minutes window from_pct ac_kw dc_kw v2l to_pct charger_kw charger_v added_km charge ac_port dc_port port_location ac_single_kw dc_50_minutes dc_350_minutes battery_preheat scheduled_charging charge_indicator utility_mode v2l_kw v2l_socket v2l_adaptor']]],
   ['Driver assistance','辅助/操控',[
