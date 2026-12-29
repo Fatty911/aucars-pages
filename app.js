@@ -2056,6 +2056,13 @@ const paintNames = {
   Orange:'橙色',Yellow:'黄色',Purple:'紫色',Beige:'米色',Brown:'棕色',Pink:'粉色'
 };
 const meanings = {
+  '5 years, unlimited km for non-commercial use':'非商用 5 年不限公里',
+  '5 years, unlimited km for eligible new Australian vehicles':'符合条件的澳洲新车 5 年不限公里',
+  'High voltage battery: 8 years or 160,000 km, first limit applies':'高压电池 8 年或 16 万公里，以先到者为准',
+  '7 years / unlimited km, non-commercial use only':'7 年不限公里（仅限非商用）',
+  '5 years / unlimited km, private passenger use':'5 年不限公里（私用乘用车）',
+  '8 years / 160,000 km, HV capacity below 70%, first limit':'容量低于 70% 的保障期为 8 年或 16 万公里，以先到者为准',
+  '7 years / 150,000 km, HV capacity below 70%, first limit':'容量低于 70% 的保障期为 7 年或 15 万公里，以先到者为准',
   IPMSM:'内置式永磁同步电机','Temporary spare':'非全尺寸备胎','Four-link rigid':'四连杆整体桥',
   '7 years / unlimited km, conditions apply':'7 年不限公里（适用条件限制）',
   '8 years / unlimited km, conditions apply':'8 年不限公里（适用条件限制）',
@@ -2105,6 +2112,10 @@ const priceTypes = {
   drive_away_estimate:['Drive-away estimate','预估落地价'], drive_away:['Drive-away','落地价']
 };
 function words(key, value) {
+  if (key==='warranty_unlimited_km') {
+    if (value==='Standard') return ['Unlimited','不限公里'];
+    if (value==='Not fitted') return ['Capped','有里程上限'];
+  }
   const en = String(value);
   if (en==='Announced update') return [en,'已公布更新计划，未确认推送'];
   if (key==='paint_families') return [en,en.split(' | ').map(v=>paintNames[v] || v).join(' / ')];
@@ -2172,6 +2183,18 @@ const groups = [
   ['Exterior & access','外观与进出'], ['Seats & climate','座椅与空调'], ['Cabin technology','座舱与多媒体']
 ];
 const definitions = [
+  ['warranty_years',1,'Private new-car warranty (years)','私用新车基础保修（年）',1],
+  ['warranty_unlimited_km',1,'Private use · mileage limit','私用新车保修里程限制'],
+  ['warranty_km',1,'Private new-car warranty limit (km)','私用新车保修上限（公里）',1],
+  ['paint_warranty_years',1,'Paint warranty (years)','漆面保修（年）',1],
+  ['aux_warranty_years',1,'12 V battery warranty (years)','12 伏电池保修（年）',1],
+  ['battery_warranty_years',1,'Traction battery warranty (years)','动力电池保修（年）',1],
+  ['battery_warranty_km',1,'Traction battery warranty limit (km)','动力电池保修上限（公里）',1],
+  ['retention_pct',1,'Capacity warranty threshold (%)','电池容量保障门槛（%）',1],
+  ['retention_years',1,'Capacity cover period (years)','电池容量保障期（年）',1],
+  ['retention_km',1,'Capacity cover limit (km)','电池容量保障上限（公里）',1],
+  ['roadside_included',1,'Initial roadside assistance','随新车提供道路救援'],
+  ['roadside_years',1,'Included roadside assistance (years)','随车道路救援期（年）',1],
   ['rust_warranty_years',1,'Rust perforation warranty (years)','车身锈穿保修（年）',1],
   ['service_months',1,'Service interval (months)','常规保养间隔（月）',1],
   ['service_km',1,'Service interval (km)','常规保养间隔（公里）',1],
@@ -2865,7 +2888,9 @@ const hierarchy = [
     ['Vehicle identity','车型身份','trim make model model_year grade body seats coverage count source sources launch_month'],
     ['Pricing','价格与销售','msrp drive price_basis price_location ex_lct_aud service_5yr_aud da_nsw da_vic da_qld da_wa da_sa da_tas da_act da_nt'],
     ['Paint & availability','车漆与地区','paint_colours paint_families paint_fees sales_region_note'],
-    ['Warranty','保修条件','vehicle_warranty battery_warranty rust_warranty_years service_months service_km']]],
+    ['Warranty','保修条件','vehicle_warranty warranty_years warranty_unlimited_km warranty_km paint_warranty_years rust_warranty_years aux_warranty_years'],
+    ['Battery cover','动力电池保障','battery_warranty battery_warranty_years battery_warranty_km retention_pct retention_years retention_km'],
+    ['Scheduled service and assistance','保养与救援','service_months service_km roadside_included roadside_years']]],
   ['Powertrain','动力参数',[
     ['Acceleration','加速性能','accel_s'],['Range','续航里程','range_km test_cycle range_nedc_km range_wltp_km'],
     ['Top speed','最高车速','top_kmh'],['Energy type','动力与能源','powertrain combustion_fuel hybrid_architecture mild_hybrid_v'],
@@ -3307,6 +3332,14 @@ function metadata(items,keys) {
   }
   return meta;
 }
+function ownershipField(key) {
+  return /(?:^|_)warranty(?:_|$)|^(?:roadside_|retention_|service_(?:km|months)$)/.test(key);
+}
+function ownershipTerms() {
+  return plain(
+    'New private purchases in Australia. Check the linked terms for dates, exclusions and service requirements. The first applicable time or distance limit applies.',
+    '适用于澳洲私用新车。年限和里程以先到者为准，购车日期、适用条件和保养要求请查看原文。');
+}
 function manufacturerDetails(row) {
   const panels=[];
   const local=localVariant(row).observations || [];
@@ -3332,6 +3365,7 @@ function manufacturerDetails(row) {
     const source=linkFor(obs.name || plain('Manufacturer','车企原文'),obs.url);
     const header=[source];
     if (obs.scope) header.push(element('div',obs.scope));
+    if (Object.keys(obs.specs).some(ownershipField)) header.push(element('small',ownershipTerms()));
     header.push(note);
     panels.push(CarsCore.specificationDetails(document,entries,{
       caption:plain('Manufacturer specifications','车企配置表')+' · '+entries.length,
@@ -3689,6 +3723,9 @@ function renderFieldEditor() {
   choose.value=field.key;
   choose.setAttribute('aria-label',plain('Field','筛选字段'));
   choose.onchange=renderFieldEditor;
+  const note=$('#ownershipTerms');
+  note.hidden=!ownershipField(field.key);
+  if (!note.hidden) note.textContent=ownershipTerms();
   const rule = state.filters[field.key];
   const ops = field.number ? ['range','present','missing'] : ['contains','excludes','equals','any','present','missing'];
   optionsFor(operator,ops.map(op=>[op,...options[op]]),rule && ops.includes(rule.op) ? rule.op : ops[0]);
