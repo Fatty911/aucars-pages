@@ -3819,9 +3819,8 @@ function keepListingMonth(row, current, months=launchMonths(row)) {
 function shortRangeBev(row) {
   const facts=localFacts(row);
   if (agreedPowertrain(facts)!=='BEV') return false;
-  const ranges=facts.flatMap(({specs:s})=>[s.range_km,s.range_wltp_km,s.range_adr_km])
-    .map(Number).filter(km=>Number.isFinite(km) && km>0 && km!==999);
-  return ranges.length>0 && Math.max(...ranges)<=300;
+  return CarsCore.belowRangeLimit(
+    facts.flatMap(({specs:s})=>[s.range_km,s.range_wltp_km,s.range_adr_km]),300,999);
 }
 function listedNewInAustralia(o, catalogue) {
   // Only a published Australian new-car price-list entry from the current
@@ -3862,15 +3861,14 @@ function rowIsOnSale(row, current, catalogue, months=launchMonths(row)) {
     offers.some(o=>o.specs.sale_status==='On sale');
 }
 function saleInventory(catalogue,current) {
-  const result=[];
-  for (const original of catalogue.variants) {
-    const row=localVariant(original);
-    if (!row.observations.length) continue;
-    const months=launchMonths(row);
-    if (!keepListingMonth(row,current,months) || shortRangeBev(row)) continue;
-    result.push(indexRow(row,catalogue,current,months));
-  }
-  return result;
+  return CarsCore.buildInventory(catalogue.variants,current,{
+    prepare(original) {
+      const row=localVariant(original);
+      return row.observations.length ? row : null;
+    },
+    months:launchMonths,listed:keepListingMonth,exclude:shortRangeBev,
+    index:(row,month,months)=>indexRow(row,catalogue,month,months)
+  });
 }
 function defaults(fleet) {
   return {q:'',saleScope:fleet ? null : 'onSale',filters:fleet ? {} : initialConditions(),order:[fleet ? {field:'total',dir:'desc'} : {field:'msrp',dir:'asc'}],
@@ -3883,8 +3881,8 @@ function initView(fleet) {
   const visible = columnKeys(indexed,{columns:[...paths.keys()]}).map(k => byKey[k]).filter(Boolean);
   const choices = {};
   for (const f of visible) {
-    const all = indexed.flatMap(item => item.values[f.key]);
-    choices[f.key] = uniq(all).sort((a,b) => f.number ? a-b : String(a).localeCompare(String(b),'en-AU',{numeric:true}));
+    const counts = CarsCore.choiceCounts(indexed,item=>item.values[f.key]);
+    choices[f.key] = [...counts.keys()].sort((a,b) => f.number ? a-b : String(a).localeCompare(String(b),'en-AU',{numeric:true}));
   }
   const initial = defaults(fleet);
   if (!fleet && !visible.includes(byKey.msrp)) {
@@ -5537,13 +5535,7 @@ function coverageRows(items,full=false) {
     key,total,known,met:0,reference:0,carexpert:0,carsales:0,carfitt:0,other:0,conflicts:0,...counts
   })).sort((a,b)=>a.known/(a.total||1)-b.known/(b.total||1));
 }
-function coverageProfile(fields, variants) {
-  const reported=fields.filter(f=>f.known>0);
-  const known=reported.reduce((sum,f)=>sum+f.known,0);
-  const sheetOnly=reported.reduce((sum,f)=>sum+(f.sheetOnly||0),0);
-  return {reported:reported.length,known,sheetOnly,mean:variants?known/variants:0,
-    majority:reported.filter(f=>f.known*2>=variants).length};
-}
+const coverageProfile=CarsCore.coverageProfile;
 const focusFields=['drag_cd','sentry','city_noa','phone_key'];
 const focusLabels={
   confirmed:['Confirmed value','已核实数值'], standard:['Standard','标配'], optional:['Optional','选装'],
@@ -5764,27 +5756,49 @@ function overview(columns) {
   else ui('mobileViewResults','Adjust filters','调整筛选条件');
   updateStatus();
 }
+// Units come from the published field definitions, never from a vehicle value.
+function evidenceUnit(field) {
+  const descriptor=byKey[field];
+  if (!descriptor?.number) return null;
+  if (field==='noa_monthly') return 'AUD/month';
+  if (field==='pass_noise_dba') return 'dB(A)';
+  if (field==='rating_year') return 'year';
+  if (field==='stars') return 'stars';
+  if (field==='steering_turns') return 'turns';
+  if (field.endsWith('_ratio') || field==='compression' || field==='drag_cd_digital') return '1';
+  if (field.endsWith('_count') || ['cylinders','speakers','climate_zones'].includes(field)) return 'count';
+  return descriptor.en.match(/\(([^()]+)\)$/)?.[1]??null;
+}
+
 // Shared snapshot fields use the same reviewed readings as the filter index.
 const marketEvidence=CarsCore.evidenceCatalogue({
+  unit:evidenceUnit,
+  localFields:()=>definitions.map(f=>f.key).filter(k=>!coverageExclusions.has(k)),
   market:'AU',fields:Object.fromEntries(Object.keys(CarsCore.vehicleFields).map(key=>[key,key])),
   identify:({row})=>({id:row.id,make:row.make,model:row.model,year:row.model_year,trim:row.trim}),
   read(item,key) {
     const status=item.audit?.[key];
     const focus=focusFields.includes(key) ? focusStatus(item,key).kind : '';
-    return {values:item.values[key]||[],conflict:status==='conflict'||focus==='conflict',
+    return {values:item.values[key]||[],applicable:applicable(item,key),conflict:status==='conflict'||focus==='conflict',
       pending:status==='pending'||['planned','pending','expired','legacy','reference','overseas'].includes(focus)};
   },
   reports({row},key) {
     const reports=[];
     for (const obs of localFacts(row)) {
       if (!reportsField(obs,key)) continue;
-      reports.push({source:obs.source,sourceId:obs.source_id||obs.peer_id||obs.slug,date:obs.date,scope:scopeOf(obs.specs,key),
-        value:obs.specs[key]??obs.specs.key_types,reference:obs.sha256||obs.url,status:obs.status||'local'});
+      reports.push({source:obs.source,sourceId:obs.source_id||obs.peer_id||obs.slug,date:obs.date,
+        scope:scopeOf(obs.specs,['msrp','drive'].includes(key)?'price_aud':key),
+        value:['msrp','drive'].includes(key) ? obs.specs.price_aud :
+          key==='phone_key' ? obs.specs[key]??obs.specs.key_types : obs.specs[key],reference:obs.sha256||obs.url,status:obs.status||'local'});
     }
     if (key==='city_noa' && row.urbanReview?.specs?.noa_status) {
       const facts=row.urbanReview.specs;
       reports.push({source:'urbanReview',scope:key,value:facts.city_noa??null,status:facts.noa_status,
         reference:facts.noa_sources??null});
+    } else if (urbanFields.has(key) && valid(row.urbanReview?.specs?.[key])) {
+      const review=row.urbanReview;
+      reports.push({source:'urbanReview',scope:review.scope??key,date:review.reviewed,
+        value:review.specs[key],status:review.specs.noa_status,reference:review.specs.noa_sources??null});
     }
     return reports;
   }
@@ -5942,6 +5956,15 @@ function switchView(next) {
   startOver();redraw();
 }
 const catalogueLabels={
+  coreHeading:'Core filters|核心条件',commonHeading:'Common filters|常见条件',
+  clearCoreFilters:'Clear common & field filters|清空常见和字段条件',restoreCoreDefaults:'Reset common filters|恢复常见条件默认值',
+  applyFilterRefresh:'Refresh|应用刷新',displayLabel:'Variant display|SKU 显示方式',
+  rowsPerPage:'Rows per page|每页条数',applyPageSize:'Apply page size|应用每页条数',
+  fieldHeading:'Field filters|字段筛选',applyFieldFilter:'Apply|添加条件',
+  applyObservedFieldFilter:'Has value|有有效值',clearFieldFilters:'Clear|清空筛选',
+  historyHeading:'Filter history|筛选历史',historyCode:'Transfer code|同步码',copySyncId:'Copy code|复制同步码',
+  loadHistory:'Load|载入',columnsHeading:'Columns|显示列',showCoreColumns:'Common|常用',showAllColumns:'All|全部',
+  findColumn:'Find a column|查找列',downloadsHeading:'Data files|原始文件',
   centerMode:'Filter centre|筛选中心',tableMode:'Table / Advanced|数据表/高级模式',search:'Search|搜索',
   saveHistory:'Save filters|保存筛选',exportCsv:'Export CSV|导出当前 CSV',exportJson:'Export JSON|导出当前 JSON',
   loadMoreCards:'Load more|加载更多',sortTitle:'Custom order|自定义排序',
@@ -5950,15 +5973,13 @@ const catalogueLabels={
 };
 function setup(catalogue) {
   CarsCore.catalogueShell(document,{
+    layout:{active:'Active filters · 已选条件'},
     modeLabel:'Mode · 模式切换',search:'Model or feature',reset:'Restore default filters',cards:'Matching models',
     label(node,key) {
       if (key!=='toggleSidePanel') node.dataset.ui=catalogueLabels[key];
     }
   });
-  tableUI=Object.fromEntries(('tableRegion centerHero workspace filterCenter centerMode tableMode cardList cardToolbar '+
-    'centerActions mobileFilterActions sidePanel toggleSidePanel customSortLevels addSortLevel clearSortLevels '+
-    'tableDisplayMode pageSize applyPageSize pageJump goPage prevPage nextPage pageInfo').split(' ').map(id=>[id,$('#'+id)]));
-  tableUI.tablePager=$('#pager');
+  tableUI=CarsCore.catalogueElements(document,[],'pager');
   CarsCore.mountCatalogue(document);
   const controls=$('#centerConditionList');
   CarsCore.bindFilterTabs(controls,(id,focus)=>{
@@ -5966,10 +5987,12 @@ function setup(catalogue) {
   });
   data=catalogue;
   updateEvidence=CarsCore.evidencePanel(document,marketEvidence,{
-    labels:()=>({title:plain('On-sale coverage · 15 shared fields','在售参数覆盖 · 15 个共用字段'),
+    labels:()=>({title:plain('On-sale coverage · compare 15 or choose a field','在售参数覆盖 · 15 项对照与按字段核查'),
+      group:plain('15 shared fields','15 个共用字段'),search:plain('Find a field','查找字段'),
+      select:plain('Evidence field','选择核对字段'),none:plain('No fields found','未找到字段'),
       download:plain('Download evidence (JSON)','下载逐款依据（JSON）'),
       headings:[['Field','参数'],['Reported','已知'],['Missing','缺失'],['Conflict','冲突'],['Review','待核'],['Coverage','覆盖率']].map(pair=>plain(...pair))}),
-    caption:key=>plain(byKey[key].en,byKey[key].zh),fileName:'au-evidence.json'
+    caption:(_,field)=>plain(byKey[field].en,byKey[field].zh),fileName:'au-evidence.json'
   });
   $('#fieldCoverage').ontoggle=showCoverage;
   $('#focusReview').ontoggle=showCoverage;

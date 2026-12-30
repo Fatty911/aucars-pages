@@ -6,9 +6,9 @@
   <title>AU Cars · Australian car specs and registrations · 澳洲汽车参数与登记</title>
   <meta name="description" content="Compare Australian car dimensions, engines, economy, comfort and driver assistance across petrol, diesel, hybrid and electric cars. 澳洲汽车参数与配置筛选。">
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=22">
-  <script defer src="app.js?v=32"></script>
-  <meta name="au-catalogue" content="20261217T021740Z 9257535 c1b254b166da6f3c8fb8ae0f4e27a6a0f378c971de2c313ba84870a14cd414fd">
+  <link rel="stylesheet" href="styles.css?v=23">
+  <script defer src="app.js?v=33"></script>
+  <meta name="au-catalogue" content="20261217T021740Z 9257535 4427539869163c7838e8af7730557cfa62555fa206e1138883b1cd9e35669a92">
 </head>
 <body>
 <div class="app-shell">
@@ -76,27 +76,9 @@
     </section>
     <section class="center-region" id="filterCenter">
       <div class="center-filters">
-        <section id="coreConditionSection">
-          <div class="center-section-header">
-            <h3 data-ui="Core filters|核心条件"></h3>
-            <small id="coreNote"></small>
-            <div class="center-section-actions">
-              <button class="link-button" id="clearAllFilters" data-ui="Clear all filters|清空全部条件"></button>
-            </div>
-          </div>
-          <div class="center-condition-list" id="coreConditionList"></div>
-        </section>
-        <section id="commonConditionSection">
-          <div class="center-section-header">
-            <h3 id="commonHeading" data-ui="Common filters|常见条件"></h3>
-            <small id="commonNote"></small>
-            <div class="center-section-actions">
-              <button class="text-button" id="clearCoreFilters" data-ui="Clear common &amp; field filters|清空常见和字段条件"></button>
-              <button class="text-button" id="restoreCoreDefaults" data-ui="Reset common filters|恢复常见条件默认值"></button>
-            </div>
-          </div>
-          <div class="center-condition-list" id="centerConditionList"></div>
-        </section>
+        <template id="catalogueConditions">
+          <template data-part="coreActions"><button class="link-button" id="clearAllFilters" data-ui="Clear all filters|清空全部条件"></button></template>
+        </template>
         <section class="sale-scope" id="saleScopeSection" aria-label="在售范围切换">
           <h3 data-ui="Core filters · Sales status|核心条件 · 销售范围"></h3>
           <div class="segmented" role="group" aria-label="在售范围">
@@ -106,10 +88,7 @@
           <p class="scope-note" data-ui="Shows cars launched in the last 36 months, by Beijing time. Battery electric cars must have a maximum reported range above 300 km. Unknown range is allowed. Cars with unknown sales status appear only in the three-year view.|按北京时间滚动保留近36个月上市的车型。纯电车型最高有效续航须超过300 km，续航未知不据此剔除。销售状态未知仅在“近三年全部”中显示。"></p>
         </section>
       </div>
-      <div class="selected-tags-bar">
-        <div class="selected-tags" id="selectedTags" aria-label="Active filters · 已选条件"></div>
-        <button class="text-button apply-refresh-btn" id="applyFilterRefresh" data-ui="Refresh|应用刷新"></button>
-      </div>
+      <template id="catalogueSelected"></template>
       <div class="mobile-filter-actions" id="mobileFilterActions">
         <button id="mobileRestoreDefaults" data-ui="Reset|恢复默认"></button>
         <button id="mobileViewResults" aria-controls="cardList"></button>
@@ -130,14 +109,9 @@
       <template id="catalogueCards"></template>
     </section>
     <section class="table-region" id="tableRegion" hidden>
-      <div class="quick-filters">
-        <label><span id="displayLabel"></span><select id="tableDisplayMode"></select></label>
-        <label><span data-ui="Rows per page|每页条数"></span><input id="pageSize" type="number" min="1" step="1" value="100" list="pageSizeOptions"></label>
-        <datalist id="pageSizeOptions"><option value="20"><option value="50"><option value="100"><option value="200"><option value="500"></datalist>
-        <button class="text-button" id="applyPageSize" data-ui="Apply page size|应用每页条数"></button>
-        <span id="tableRenderStatus" role="status"></span>
-          <button id="modelPicker" class="text-button" data-ui="Make / model / year|品牌 / 车系 / 年款"></button>
-      </div>
+      <template id="cataloguePaging">
+        <template data-part="quickActions"><button id="modelPicker" class="text-button" data-ui="Make / model / year|品牌 / 车系 / 年款"></button></template>
+      </template>
       <template id="catalogueTable"></template>
       <footer class="pager" id="pager">
         <button id="prevPage" data-ui="Previous|上一页"></button>
@@ -147,34 +121,21 @@
       </footer>
     </section>
     <aside class="side-panel" id="sidePanel">
-      <section id="fieldFilterSection">
-        <div class="panel-title-row"><h2 data-ui="Field filters|字段筛选"></h2><button class="link-button panel-toggle" aria-controls="fieldFilterBody"></button></div>
-        <div id="fieldFilterBody">
+      <template id="catalogueSidebar">
+        <template data-part="beforeFields">
           <button id="sideModelPicker" class="link-button" data-ui="Make / model / year|品牌 / 车系 / 年款"></button>
-          <div class="field-filter">
-            <select id="fieldSelect"></select><select id="fieldOperator"></select>
-            <div id="fieldEntry"></div>
-            <small id="ownershipTerms" hidden></small>
-            <div class="field-actions">
-              <button id="applyFieldFilter" data-ui="Apply|添加条件"></button>
-              <button id="applyObservedFieldFilter" data-ui="Has value|有有效值"></button>
-              <button id="clearFieldFilters" data-ui="Clear|清空筛选"></button>
-            </div>
-          </div>
-          <div class="active-filters" id="activeFilters"></div>
-        </div>
-      </section>
-      <section id="historySection">
-        <div class="panel-title-row"><h2 data-ui="Filter history|筛选历史"></h2><button class="link-button panel-toggle" aria-controls="historyBody"></button></div>
-        <div id="historyBody">
+        </template>
+        <template data-part="fieldInputs">
+          <div id="fieldEntry"></div>
+          <small id="ownershipTerms" hidden></small>
+        </template>
+        <template data-part="beforeCode">
           <label class="history-sync"><span data-ui="Search name|筛选名称"></span><input id="historyName" autocomplete="off"></label>
-          <label class="history-sync"><span data-ui="Transfer code|同步码"></span><input id="historySyncId" autocomplete="off"></label>
-          <div class="history-actions">
-            <button class="link-button" id="copySyncId" data-ui="Copy code|复制同步码"></button>
-            <button class="link-button" id="loadHistory" data-ui="Load|载入"></button>
-            <button class="link-button" id="saveLocal" data-ui="Save filters|保存筛选"></button>
-          </div>
-          <p class="history-status" id="historyStatus" role="status"></p>
+        </template>
+        <template data-part="historyActions">
+          <button class="link-button" id="saveLocal" data-ui="Save filters|保存筛选"></button>
+        </template>
+        <template data-part="historyFiles">
           <details class="history-files">
             <summary data-ui="Sync saved searches with a file|通过文件同步筛选历史"></summary>
             <p data-ui="Use a private cloud folder or local disk. Export this dataset first, then open the file on your other device. Merging keeps both copies of different searches with the same name.|请使用私人云盘文件夹或本地磁盘。先导出当前数据集的历史，再在其他设备打开。合并时保留同名但条件不同的记录。"></p>
@@ -186,19 +147,8 @@
             </div>
             <p id="fileStatus" role="status"></p>
           </details>
-          <div class="history-list" id="historyList"></div>
-        </div>
-      </section>
-      <section>
-        <div class="panel-title-row"><h2 data-ui="Columns|显示列"></h2>
-          <div><button class="link-button" id="showCoreColumns" data-ui="Common|常用"></button><button class="link-button" id="showAllColumns" data-ui="All|全部"></button><button class="link-button panel-toggle" aria-controls="columnPanelBody"></button></div>
-        </div>
-        <div id="columnPanelBody">
-          <label class="column-search"><span data-ui="Find a column|查找列"></span><input id="columnSearch" type="search"></label>
-          <div class="column-list" id="columnList"></div>
-        </div>
-      </section>
-      <section><h2 data-ui="Data files|原始文件"></h2><div class="download-list" id="downloadList"></div></section>
+        </template>
+      </template>
     </aside>
     <footer id="sources"></footer>
   </main>
