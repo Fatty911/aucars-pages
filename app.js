@@ -3695,52 +3695,72 @@ function ownershipTerms() {
     '适用于澳洲私用新车。年限和里程以先到者为准，购车日期、适用条件和保养要求请查看原文。');
 }
 function manufacturerDetails(row) {
-  const panels=[];
-  const local=localVariant(row).observations || [];
+  // Searchable supplementary specifications, with no second copy of a
+  // reading already supplied by the portals or a preceding document.
+  const panels=[], seen=readingGroups(localFacts(row,[]));
   for (const obs of row.manufacturer_evidence || []) {
     if (!currentManufacturer(obs) || !publicLink(obs.url)) continue;
-    const entries=[], checks=[];
+    const entries=[];
     for (const [field,value] of Object.entries(obs.specs)) {
-      if (!valid(value) || !(Object.hasOwn(byKey,field) || field==='price_aud') ||
-          ['test_cycle','price_basis','price_location','from_pct','to_pct','window'].includes(field)) continue;
-      const def=byKey[field];
-      const name=field==='price_aud' ? plain('Price','价格') : plain(def.en,def.zh);
-      const peers=local.filter(fact=>valid(fact.specs[field]));
-      const verdict=fieldVerdict([...peers,obs],field);
-      const text=plain(...report(obs.specs,field));
-      if (verdict) checks.push(CarsCore.readingOutcome({equal:verdict==='agreed',comparable:true}));
-      const detail=verdict ? ' · '+plain(...verdictLabels[verdict]) : '';
-      entries.push([name,text+detail]);
+      if (!detailField(field,value)) continue;
+      const previous=seen.get(field)||[];
+      const {scope}=readingRules(field);
+      if (previous.some(o=>scope(o)===scope(obs))) continue;
+      seen.set(field,previous.concat(obs));
+      const f=field==='price_aud' ? price : byKey[field];
+      entries.push([plain(f.en,f.zh),plain(...report(obs.specs,field))]);
     }
     if (!entries.length) continue;
-    const counts=CarsCore.countOutcomes(checks,v=>v);
-    const note=bi('div',counts.matched+' agreed · '+counts.differences+' to check · '+obs.date,
-      '一致 '+counts.matched+' 项 · 待核 '+counts.differences+' 项 · '+obs.date);
-    const source=linkFor(obs.name || plain('Manufacturer','车企原文'),obs.url);
-    const header=[source];
+    const header=[];
     if (obs.scope) header.push(element('div',obs.scope));
     if (Object.keys(obs.specs).some(ownershipField)) header.push(element('small',ownershipTerms()));
-    header.push(note);
     panels.push(CarsCore.specificationDetails(document,entries,{
-      caption:plain('Manufacturer specifications','车企配置表')+' · '+entries.length,
+      caption:plain('Manufacturer specifications','车企配置表')+' · '+entries.length+' · '+(obs.name||obs.source),
       header,label:plain('Search manufacturer specifications','查找车企原表项目'),
       placeholder:plain('Find a field or value','搜索车企项目或参数值'),normalize:norm
     }));
   }
   return panels;
 }
-function sourceDetails(row) {
-  const details = part('details','sku-details');
-  details.append(bi('summary','Source links','来源链接'));
-  if (row.fuels) details.append(linkFor(data.sources.bitre.name,data.sources.bitre.url));
-  else for (const obs of row.observations) {
-    const s = evidence(data,obs);
-    details.append(linkFor(s.name,s.url));
-    if (obs.date) details.append(element('small',' · '+obs.date));
+function sourceNodes(row) {
+  if (row.fuels) return [linkFor(data.sources.bitre.name,data.sources.bitre.url)];
+  const links=[], seen=new Set();
+  for (const obs of [...row.observations,...localFacts(row),...(row.manufacturer_evidence||[])]) {
+    const ref=evidence(data,obs);
+    const key=ref.url||ref.name;
+    for (const field of Object.keys(obs.specs||{})) {
+      if (!obs.ancap_report_url && !obs.references) break;
+      const original=supplier(obs,field);
+      if (original?.href && !seen.has(original.href)) {
+        seen.add(original.href);
+        links.push(original);
+      }
+    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const entry=element('span');
+    entry.append(linkFor(ref.name,ref.url));
+    if (overseas(obs) || obs.status==='reference' || (obs.valid_until && !currentManufacturer(obs))) {
+      entry.append(bi('small',' · Reference only',' · 仅供参考'));
+    }
+    if (obs.date) entry.append(element('small',' · '+obs.date));
+    if (obs.source_trim) entry.append(element('small',' · '+[obs.source_year,obs.source_trim].filter(Boolean).join(' ')));
+    if (obs.scope) entry.append(element('small',' · '+obs.scope));
+    if (obs.price_date) entry.append(bi('small',' · Price date '+obs.price_date,' · 价格日期 '+obs.price_date));
+    links.push(entry);
   }
-  if (row.urbanReview) details.append(urbanLinks(row.urbanReview));
-  for (const sheet of manufacturerDetails(row)) details.append(sheet);
-  return details;
+  return links;
+}
+function sourceDetails(row) {
+  return CarsCore.variantDetails(document,{
+    summary:bi('summary','Source links','来源链接'),records:reviewRecords(row),
+    describeCount:n=>plain(n+' to check',n+' 项待核'),
+    renderIssue,sources:()=>sourceNodes(row),
+    extra:details=>{
+      if (row.urbanReview) details.append(urbanLinks(row.urbanReview));
+      for (const sheet of manufacturerDetails(row)) details.append(sheet);
+    }
+  });
 }
 function indexComparisons(variants) {
   // Resolve against the full catalogue, even when filters hide a duplicate.
@@ -3789,47 +3809,33 @@ function showCards() {
   const fleet = view==='fleet';
   stack.replaceChildren();
   for (const [index,group] of modelGroups.slice(0,limit).entries()) {
-    const article = part('article','series-card');
-    const t = part('button','series-card-toggle');
-    const make = group.items[0].row.make;
-    const local = brands[make.toUpperCase()];
-    const count = group.items.length;
-    const reg = fleet ? fmt(group.items[0].row.total) : '';
-    const indicator = part('span','series-expand-indicator');
-    t.append(bi('h3',group.name,local && local+' '+group.items[0].row.model),
-      part('span','series-match-count',fleet ? reg+' registered' : count+' matching '+(count===1?'variant':'variants'),
-        fleet ? reg+' 辆在册车辆' : count+' 款车型符合条件'),indicator);
-    const details = part('div','series-model-list');
-    details.id = 'series-models-'+index;
-    t.setAttribute('aria-controls',details.id);
-    function disclose(on) {
-      t.setAttribute('aria-expanded',String(on));
-      label(indicator,...(on ? ['Collapse','收起'] : fleet ? ['View counts','查看登记量'] : ['View variants','查看型号']));
-      details.hidden = !on;
-      if (!on || details.childElementCount) return;
-      for (const item of group.items) {
-        const line = part('div','series-model-row');
+    const first=group.items[0].row;
+    const local=brands[first.make.toUpperCase()], count=group.items.length;
+    const reg=fleet ? fmt(first.total) : '';
+    const title=bi('h3',group.name,local && local+' '+first.model);
+    const status=bi('small',fleet ? reg+' registered' : count+' matching '+(count===1?'variant':'variants'),
+      fleet ? reg+' 辆在册车辆' : count+' 款车型符合条件');
+    stack.append(CarsCore.seriesCard(document,{
+      id:'series-models-'+index,key:group.key,title,count:status,expanded:expanded.has(group.key),
+      meta:metadata(group.items,fleet ? ['fuels','built'] : ['make','body','powertrain','msrp','drive','accel_s','range_km','fuel_l_100km']),
+      describe:on=>on ? plain('Collapse','收起') : fleet ? plain('View counts','查看登记量') : plain('View variants','查看型号'),
+      onChange:on=>on ? expanded.add(group.key) : expanded.delete(group.key),
+      rows:()=>group.items.map(item=>{
+        const nodes=[];
+        let heading;
         if (fleet) {
           for (const [fuel,n] of Object.entries(item.row.fuels)) {
-            const pair = words('fuels',fuel);
-            line.append(bi('b',pair[0]+' · '+fmt(n),(pair[1]||pair[0])+' · '+fmt(n)));
+            const pair=words('fuels',fuel);
+            nodes.push(bi('b',pair[0]+' · '+fmt(n),(pair[1]||pair[0])+' · '+fmt(n)));
           }
         } else {
-          const h = element('h4');
-          h.append(variantLink(item));
-          line.append(h, metadata([item],['powertrain','msrp','drive','drivetrain','range_km','fuel_l_100km','transmission']),pickControl(item.row));
+          heading=element('h4');
+          heading.append(variantLink(item));
+          nodes.push(metadata([item],['powertrain','msrp','drive','drivetrain','range_km','fuel_l_100km','transmission']),pickControl(item.row));
         }
-        line.append(sourceDetails(item.row));
-        details.append(line);
-      }
-    }
-    t.onclick = () => {
-      if (expanded.has(group.key)) expanded.delete(group.key); else expanded.add(group.key);
-      disclose(expanded.has(group.key));
-    };
-    disclose(expanded.has(group.key));
-    article.append(t,metadata(group.items,fleet ? ['fuels','built'] : ['make','body','powertrain','msrp','drive','accel_s','range_km','fuel_l_100km']),details);
-    stack.append(article);
+        return CarsCore.variantRow(document,heading,[...nodes,sourceDetails(item.row)]);
+      })
+    }));
   }
   if (!modelGroups.length) stack.append(part('div','empty-state','No matches. Remove a filter to see more vehicles.','没有匹配的数据，请移除部分条件。'));
   $('#loadMoreCards').hidden = modelGroups.length<=limit;
@@ -4450,19 +4456,90 @@ function priceWarning(row) {
   const prices=specs.filter(s=>priceField(s)==='msrp').map(s=>s.price_aud).filter(valid);
   return uniq(prices).length>1 || specs.some(s=>valid(s.ex_lct_aud) && prices.some(v=>v<s.ex_lct_aud));
 }
+function readingRules(field) {
+  return {
+    identity:o=>{
+      const value=o.specs[field];
+      if (field==='key_types') return CarsCore.enumSetKey(keyMembers(value));
+      // The local feeds label the same one-speed electric drive in different ways.
+      if (field==='transmission' && o.specs.powertrain==='BEV' &&
+          /^(?:1-speed(?: auto(?:matic)?)?|single-speed)$/i.test(value)) return '1-speed';
+      return value;
+    },
+    scope:o=>scopeOf(o.specs,field),
+    // These two records can originate from one supplier.
+    source:o=>o.source==='redbook'?'carsales':o.source||o.url
+  };
+}
+function detailField(k,v) {
+  return (Object.hasOwn(byKey,k) || k==='price_aud') && valid(v) &&
+    !['test_cycle','price_basis','price_location','from_pct','to_pct','window'].includes(k);
+}
+function readingGroups(observations) {
+  return CarsCore.reportsByField(observations,o=>o.specs,detailField);
+}
 function fieldVerdict(facts,field) {
-  if (facts.length<2) return '';
-  const identity=o=>field==='key_types' ? CarsCore.enumSetKey(keyMembers(o.specs[field])) : o.specs[field];
-  return CarsCore.evidenceVerdict(facts,{identity,scope:o=>scopeOf(o.specs,field),
-    // Sales listings and licensed records can originate from the same supplier.
-    source:o=>o.source==='redbook'?'carsales':o.source||o.url});
+  return facts.length<2 ? '' : CarsCore.evidenceVerdict(facts,readingRules(field));
+}
+function reviewRecords(row) {
+  if (row.fuels) return [];
+  const reports=readingGroups(localFacts(row));
+  // Current AU document values may be held out specifically because they
+  // disagree. Compare against an eligible reading in that same scope for
+  // display only. Never add the held values to localFacts or filter indexes.
+  for (const doc of row.manufacturer_evidence || []) {
+    if (doc.status!=='reference' || doc.market!=='AU' || overseas(doc) ||
+        !/^[a-f0-9]{64}$/.test(doc.sha256) || !publicLink(doc.url) || !CarsCore.dateInInterval(evidenceDay,doc.date,doc.valid_until)) continue;
+    for (const [field,value] of Object.entries(doc.specs||{})) {
+      const local=reports.get(field);
+      if (!local || !detailField(field,value)) continue;
+      const {scope,identity}=readingRules(field);
+      const basis=scope(doc);
+      if (basis && local.some(o=>o.status!=='reference' && scope(o)===basis && identity(o)!==identity(doc))) {
+        local.push(doc);
+      }
+    }
+  }
+  const records=[];
+  for (const [field,facts] of reports) {
+    if (facts.length<2) continue;
+    const plan=CarsCore.detailReadings(facts,readingRules(field));
+    records.push({field,outcome:plan.verdict,values:plan.values});
+  }
+  return records;
+}
+function readingLinks(catalogue,reports,field) {
+  const credits=part('div','source-by-field');
+  const seen=new Set();
+  for (const obs of reports) {
+    const ref=evidence(catalogue,obs);
+    const token=JSON.stringify([ref.name,ref.url,obs.status==='reference']);
+    if (seen.has(token)) continue;
+    seen.add(token);
+    if (credits.childElementCount) credits.append(' · ');
+    credits.append(linkFor(ref.name,ref.url));
+    const original=supplier(obs,field);
+    if (original) credits.append(' · ',original);
+    if (obs.status==='reference') credits.append(bi('span',' · Reference only',' · 参考值，不参与筛选'));
+    if (obs.batch && obs.batch!==catalogue.batch)
+      credits.append(' · '+plain('from','来自')+' '+obs.batch.slice(0,8));
+  }
+  return credits;
+}
+function readingNode(catalogue,field,{first,reports},tag='div',credit=true) {
+  const node=bi(tag,...report(first.specs,field));
+  if (credit) node.append(readingLinks(catalogue,reports,field));
+  return node;
+}
+function renderIssue(record) {
+  const field=record.field, f=field==='price_aud' ? price : byKey[field];
+  const lines=record.values.map(group=>readingNode(data,field,group));
+  return CarsCore.issueBlock(document,plain(f.en,f.zh)+' · '+plain(...verdictLabels.conflict),lines);
 }
 function auditFields(observations) {
   const verdicts={};
   if (observations.length<2) return verdicts;
-  const reports=CarsCore.reportsByField(observations,o=>o.specs,(k,v)=>
-    (Object.hasOwn(byKey,k)||k==='price_aud') && valid(v) &&
-    !['test_cycle','price_basis','price_location','from_pct','to_pct','window'].includes(k));
+  const reports=readingGroups(observations);
   for (const [k,facts] of reports) {
     const result=fieldVerdict(facts,k);
     if (result) verdicts[k]=result;
@@ -4486,19 +4563,9 @@ function specCell(catalogue, variant, field) {
     return cell;
   }
   const facts = localFacts(variant).filter(obs => valid(obs.specs[field]));
-  const verdict=fieldVerdict(facts,field);
-  if (verdict && verdict!=='agreed') cell.append(badgeFor(verdict));
-  for (const obs of facts) {
-    const [en,zh] = report(obs.specs,field);
-    const {name,url} = evidence(catalogue,obs);
-    const li = element('li');
-    li.append((lang === 'zh' && zh ? zh : en) + ' · ',linkFor(name,url));
-    const original=supplier(obs,field);
-    if (original) li.append(' · ',original);
-    if (lang === 'both' && zh && en !== zh) li.append(element('small',zh));
-    if (obs.batch && obs.batch !== catalogue.batch) li.append(' · ' + plain('from','来自') + ' ' + obs.batch.slice(0,8));
-    list.append(li);
-  }
+  const plan=CarsCore.detailReadings(facts,readingRules(field));
+  if (plan.warning) cell.append(badgeFor(plan.warning));
+  for (const group of plan.values) list.append(readingNode(catalogue,field,group,'li'));
   if (list.childElementCount) cell.append(list);
   else cell.textContent = '—';
   return cell;
@@ -4541,26 +4608,28 @@ function openSheet(variant) {
   }
   if (variant.urbanReview) box.append(urbanPanel(variant.urbanReview));
   const factsAU=localFacts(variant);
-  const audit=auditFields(factsAU);
+  const issues=CarsCore.reviewIssues(reviewRecords(variant));
+  const disputed=new Set(issues.map(record=>record.field));
+  if (issues.length) {
+    box.append(bi('h3',issues.length+' differences to check',issues.length+' 项差异待核'));
+    for (const issue of issues) box.append(renderIssue(issue));
+  }
   if (variant.identity_conflicts?.length) {
     box.append(part('p','fact-warning','Check variant identity · '+variant.identity_conflicts.map(k=>byKey[k]?.en||k).join(', '),
       '版本身份有冲突 · '+variant.identity_conflicts.map(k=>byKey[k]?.zh||k).join('、')));
   }
+  // The sheet already shows the values. List source links once without
+  // the successful verification history or a second copy of the sheet.
+  const sources=CarsCore.variantDetails(document,{
+    summary:bi('summary','Source links','来源链接'),records:[],sources:()=>sourceNodes(variant)
+  });
+  box.append(sources);
+  if (factsAU.some(obs=>Object.keys(obs.specs).some(ownershipField))) {
+    sources.append(element('small',ownershipTerms()));
+  }
   for (const obs of factsAU) {
-    const source = evidence(data,obs);
-    const line=part('div','source-credit');
-    line.append(linkFor(source.name,source.url));
-    if (currentManufacturer(obs)) {
-      line.append(bi('span','Verified AU evidence · until '+obs.valid_until,'澳版核实 · 有效至 '+obs.valid_until));
-      if (obs.scope) line.append(element('span',obs.scope));
-    }
-    if (obs.source_trim) line.append(element('span',[obs.source_year,obs.source_trim].filter(Boolean).join(' ')));
-    if (obs.peer_id) line.append(bi('span','Matched AU grade · selected specifications','澳版同款关联 · 核实参数'));
-    if (obs.date) line.append(element('span',obs.date));
-    if (obs.price_date) line.append(bi('span','Price date '+obs.price_date,'价格日期 '+obs.price_date));
-    box.append(line);
     if (obs.unverified_specs && Object.keys(obs.unverified_specs).length) {
-      box.append(unverifiedNote(obs.unverified_specs));
+      sources.append(unverifiedNote(obs.unverified_specs));
     }
   }
   if (priceWarning(variant)) box.append(part('p','fact-warning','Published prices differ. Check the date and tax basis for each source.',
@@ -4578,26 +4647,17 @@ function openSheet(variant) {
   for (const [group, items] of detailGroups()) {
     const grid = element('dl');
     for (const f of items) {
+      if (disputed.has(f.key) || (focusFields.includes(f.key) && !variant.fuels)) continue;
       const facts=factsAU.filter(o=>valid(o.specs[f.key]));
-      const parts=facts.map(o=>report(o.specs,f.key));
-      if (f.key === 'model_year' && variant.model_year) parts.push([String(variant.model_year)]);
-      if (f.key === 'registrations' && variant.registrations) parts.push([fmt(variant.registrations.count) + ' · ' + variant.registrations.fuel]);
-      if (!parts.length) continue;
-      const dd = element('dd');
-      if (audit[f.key]) dd.append(badgeFor(audit[f.key]));
-      parts.forEach((pair,i)=>{
-        const entry=bi('div',...pair);
-        const obs=facts[i];
-        if (obs && (factsAU.length>1 || obs.status==='verified' || ['carexpert','carsales','carfitt'].includes(obs.source))) {
-          const ref=evidence(data,obs);
-          const attribution=part('div','source-by-field');
-          attribution.append(linkFor(ref.name,ref.url));
-          const original=supplier(obs,f.key);
-          if (original) attribution.append(' · ',original);
-          entry.append(attribution);
-        }
-        dd.append(entry);
-      });
+      if (!facts.length && !(f.key==='model_year' && variant.model_year)
+          && !(f.key==='registrations' && variant.registrations)) continue;
+      const dd=element('dd');
+      const plan=CarsCore.detailReadings(facts,readingRules(f.key));
+      for (const group of plan.values) dd.append(readingNode(data,f.key,group,'div',false));
+      if (!facts.length && f.key==='model_year') dd.append(element('div',String(variant.model_year)));
+      if (!facts.length && f.key==='registrations') {
+        dd.append(element('div',fmt(variant.registrations.count)+' · '+variant.registrations.fuel));
+      }
       grid.append(bi('dt',f.en,f.zh),dd);
     }
     if (grid.childElementCount) box.append(bi('h3',...group),grid);
@@ -4612,7 +4672,8 @@ function openSheet(variant) {
     if (obs.valid_until) details.append(bi('span',' · Valid until '+obs.valid_until,' · 有效至 '+obs.valid_until));
     if (obs.scope) details.append(element('span',' · '+obs.scope));
     const grid=element('dl');
-    for (const f of definitions) if (valid(obs.specs?.[f.key]) && !urbanFields.has(f.key)) {
+    for (const f of definitions) if (valid(obs.specs?.[f.key]) && !urbanFields.has(f.key) &&
+        !issues.some(issue=>issue.field===f.key && issue.values.some(v=>v.reports.includes(obs)))) {
       grid.append(bi('dt',f.en,f.zh),bi('dd',...report(obs.specs,f.key)));
     }
     details.append(grid);
@@ -5025,7 +5086,6 @@ function focusSummary(item) {
     const info=focusStatus(item,key), f=byKey[key];
     const cell=part('div','focus-fact');
     cell.append(bi('small',f.en,f.zh),element('strong',focusValue(item,key,info)));
-    if (info.old && info.known) cell.append(bi('small','Verified independently','旧线索已另行核验'));
     summary.append(cell);
   }
   return summary;
