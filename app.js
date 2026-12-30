@@ -5206,17 +5206,8 @@ function overviewStats(items, sourcesMap) {
   const activeIds = configured.length
     ? configured
     : Object.keys(sourcesMap || {}).filter(id => id !== 'bitre').slice(0, 3);
-  const perSource = Object.fromEntries(activeIds.map(id => [id, 0]));
-  let twoSource = 0, threeSource = 0;
-  for (const item of items) {
-    const obs = item.row ? item.row.observations : item.observations;
-    const seen = new Set((obs || []).filter(o=>!overseas(o)).map(o => o.source));
-    if (seen.size === 2) twoSource += 1;
-    else if (seen.size >= 3) threeSource += 1;
-    for (const id of activeIds) {
-      if (seen.has(id)) perSource[id] += 1;
-    }
-  }
+  const {perSource,twoSource,threeSource}=CarsCore.sourceCoverage(items,activeIds,item=>
+    ((item.row || item).observations || []).filter(o=>!overseas(o)).map(o=>o.source));
   return {
     twoSource,
     threeSource,
@@ -5495,27 +5486,58 @@ function overview(columns) {
   else ui('mobileViewResults','Adjust filters','调整筛选条件');
   updateStatus();
 }
-function render(editingRange=false) {
-  state.filters=requiredFilters(state.filters,view);
-  tableEpoch++;
-  clearCells?.();
-  $('#enumPopup').hidden=true;
-  syncConditions();
-  const {exact,review,gaps}=classifyRows(rows,state);
-  matches=exact;
-  oneMissing=review;
-  renderEvidence(gaps);
-  modelGroups=groupModels(matches,state.cardOrder);
-  // Sparse columns can vanish when the match set shrinks. Keep rows and
-  // headers on the same snapshot until focus leaves the filter row.
-  const keepHeader=editingRange===true && mode==='table' && tableColumns!==null &&
-    $('#tableHead').contains(document.activeElement);
-  const columns=keepHeader ? tableColumns : visibleColumns();
-  overview(columns);
-  comparison();
-  if (mode==='center') showCards();
-  else renderTable(columns,keepHeader);
-}
+// Shared snapshot fields use the same reviewed readings as the filter index.
+const marketEvidence=CarsCore.evidenceCatalogue({
+  market:'AU',fields:Object.fromEntries(Object.keys(CarsCore.vehicleFields).map(key=>[key,key])),
+  identify:({row})=>({id:row.id,make:row.make,model:row.model,year:row.model_year,trim:row.trim}),
+  read(item,key) {
+    const status=item.audit?.[key];
+    const focus=focusFields.includes(key) ? focusStatus(item,key).kind : '';
+    return {values:item.values[key]||[],conflict:status==='conflict'||focus==='conflict',
+      pending:status==='pending'||['planned','pending','expired','legacy','reference','overseas'].includes(focus)};
+  },
+  reports({row},key) {
+    const reports=[];
+    for (const obs of localFacts(row)) {
+      if (!reportsField(obs,key)) continue;
+      reports.push({source:obs.source,sourceId:obs.source_id||obs.peer_id||obs.slug,date:obs.date,scope:scopeOf(obs.specs,key),
+        value:obs.specs[key]??obs.specs.key_types,reference:obs.sha256||obs.url,status:obs.status||'local'});
+    }
+    if (key==='city_noa' && row.urbanReview?.specs?.noa_status) {
+      const facts=row.urbanReview.specs;
+      reports.push({source:'urbanReview',scope:key,value:facts.city_noa??null,status:facts.noa_status,
+        reference:facts.noa_sources??null});
+    }
+    return reports;
+  }
+});
+let updateEvidence;
+const catalogueApp=CarsCore.catalogueApp({
+  configure:configureView,layout:updateLayout,
+  filters(){renderCenterFilters();renderFieldEditor();},
+  history:historyList,columnsPanel:columnList,sort:sortLevels,afterRedraw:sources,
+  prepare() {
+    state.filters=requiredFilters(state.filters,view);
+    tableEpoch++;
+    clearCells?.();
+    $('#enumPopup').hidden=true;
+    syncConditions();
+  },
+  query:()=>classifyRows(rows,state),
+  receive(exact,review,gaps){matches=exact;oneMissing=review;renderEvidence(gaps);},
+  group(exact){modelGroups=groupModels(exact,state.cardOrder);return modelGroups;},
+  columns(_,editingRange) {
+    // Keep the edited filter and the body on the same column snapshot.
+    const keepHeader=editingRange===true && mode==='table' && tableColumns!==null &&
+      $('#tableHead').contains(document.activeElement);
+    return {columns:keepHeader ? tableColumns : visibleColumns(),keepHeader};
+  },
+  overview(_,groups,columns){overview(columns);comparison();},
+  tableMode:()=>mode==='table',cards:showCards,
+  table:(_,columns,keepHeader)=>renderTable(columns,keepHeader)
+});
+function render(editingRange=false) { catalogueApp.render(editingRange); }
+function redraw() { catalogueApp.redraw(); }
 function updateLayout() {
   CarsCore.renderView(tableUI,mode==='table',{heroInTable:false});
   CarsCore.renderSidebar(tableUI,collapsed,(button,hidden)=>
@@ -5570,7 +5592,7 @@ function renderMeta() {
   else if (dates.length) add('Updated','采集日期',dates.at(-1));
   if (data.demo) add('Demo','演示数据','•');
 }
-function redraw() {
+function configureView() {
   const fleet=view==='fleet';
   document.documentElement.lang=lang==='zh'?'zh-CN':'en-AU';
   document.title=plain('AU Cars · Vehicle specifications','澳洲车型配置表');
@@ -5612,14 +5634,7 @@ function redraw() {
     }
   }
   for(const el of document.querySelectorAll('.panel-toggle')) panelToggle(el);
-  updateLayout();
-  renderCenterFilters();
-  renderFieldEditor();
-  historyList();
-  columnList();
-  sortLevels();
-  render();
-  sources();
+  updateEvidence(fleet ? null : coverageGroup(rows,'sale'));
 }
 function refreshSaleMonth() {
   const previous=views.specs;
@@ -5648,7 +5663,20 @@ function switchView(next) {
   $('#fieldSelect').replaceChildren();
   startOver();redraw();
 }
+const catalogueLabels={
+  centerMode:'Filter centre|筛选中心',tableMode:'Table / Advanced|数据表/高级模式',search:'Search|搜索',
+  saveHistory:'Save filters|保存筛选',exportCsv:'Export CSV|导出当前 CSV',exportJson:'Export JSON|导出当前 JSON',
+  loadMoreCards:'Load more|加载更多',sortTitle:'Custom order|自定义排序',
+  sortHint:'Separate priority values with commas or line breaks. Drag across cells and copy to a spreadsheet.|优先值可用逗号或换行分隔。拖选单元格后可复制到电子表格。',
+  addSortLevel:'Add sort level|增加排序级别',clearSortLevels:'Clear order|清空排序'
+};
 function setup(catalogue) {
+  CarsCore.catalogueShell(document,{
+    modeLabel:'Mode · 模式切换',search:'Model or feature',reset:'Restore default filters',cards:'Matching models',
+    label(node,key) {
+      if (key!=='toggleSidePanel') node.dataset.ui=catalogueLabels[key];
+    }
+  });
   tableUI=Object.fromEntries(('tableRegion centerHero workspace filterCenter centerMode tableMode cardList cardToolbar '+
     'centerActions mobileFilterActions sidePanel toggleSidePanel customSortLevels addSortLevel clearSortLevels '+
     'tableDisplayMode pageSize applyPageSize pageJump goPage prevPage nextPage pageInfo').split(' ').map(id=>[id,$('#'+id)]));
@@ -5659,6 +5687,12 @@ function setup(catalogue) {
     if (CarsCore.activateFilterTab(controls,id,focus)) activeCategory=id;
   });
   data=catalogue;
+  updateEvidence=CarsCore.evidencePanel(document,marketEvidence,{
+    labels:()=>({title:plain('On-sale coverage · 15 shared fields','在售参数覆盖 · 15 个共用字段'),
+      download:plain('Download evidence (JSON)','下载逐款依据（JSON）'),
+      headings:[['Field','参数'],['Reported','已知'],['Missing','缺失'],['Conflict','冲突'],['Review','待核'],['Coverage','覆盖率']].map(pair=>plain(...pair))}),
+    caption:key=>plain(byKey[key].en,byKey[key].zh),fileName:'au-evidence.json'
+  });
   $('#fieldCoverage').ontoggle=showCoverage;
   $('#focusReview').ontoggle=showCoverage;
   $('#focusFilter').onchange=$('#focusSearch').oninput=()=>{focusLimit=30;showCoverage();};
@@ -5676,29 +5710,25 @@ function setup(catalogue) {
   $('#specs-view').onclick=()=>switchView('specs');
   $('#fleet-view').onclick=()=>switchView('fleet');
   $('#close-sheet').onclick=()=>$('#sheet').close();
-  $('#centerMode').onclick=()=>changeMode('center');
-  $('#tableMode').onclick=()=>changeMode('table');
+  CarsCore.bindCatalogue(document,{
+    mode:changeMode,scope(value){state.saleScope=value;startOver();redraw();},
+    search(value){state.q=value;startOver();render();},
+    reset:resetView,save:saveCurrent,clearCommon:()=>setCommon(false),resetCommon:()=>setCommon(true),
+    refresh(){startOver();redraw();},more(){limit+=30;showCards();},
+    order(value){state.cardOrder=value;limit=30;render();},
+    csv:()=>downloadFile('csv','current'),json:()=>downloadFile('json','current')
+  });
   clearCells=bindCellSelection();
   $('#modelPicker').onclick=$('#sideModelPicker').onclick=openModels;
-  CarsCore.bindSearch($('#globalSearch'),value=>{state.q=value;startOver();render();});
-  $('#resetFilters').onclick=$('#mobileRestoreDefaults').onclick=resetView;
   $('#clearAllFilters').onclick=clearFilters;
-  $('#clearCoreFilters').onclick=()=>setCommon(false);
-  $('#restoreCoreDefaults').onclick=()=>setCommon(true);
-  for (const [id,scope] of [['saleScopeOnSale','onSale'],['saleScopeAll','all']]) {
-    $('#'+id).onclick=()=>{state.saleScope=scope;startOver();redraw();};
-  }
   setInterval(refreshSaleMonth,60000);
   document.addEventListener('visibilitychange',refreshSaleMonth);
-  $('#applyFilterRefresh').onclick=()=>{startOver();redraw();};
   $('#clear').onclick=()=>{selected.clear();render();};
   $('#clearFieldFilters').onclick=()=>{
     relaxationHistory=[];
     state.filters=Object.fromEntries(Object.entries(state.filters).filter(([k,r])=>r.core));
     startOver();redraw();
   };
-  $('#cardSortSelect').onchange=e=>{state.cardOrder=e.target.value;limit=30;render();};
-  $('#loadMoreCards').onclick=()=>{limit+=30;showCards();};
   $('#mobileViewResults').onclick=()=>{
     if (!modelGroups.length && basicResultCount) $('#evidence .basic-search')?.click();
     const target = modelGroups.length ? $('#cardList') : $('#evidence').hidden ? $('#centerConditionList') : $('#evidence');
@@ -5709,12 +5739,10 @@ function setup(catalogue) {
     target.scrollIntoView({block:'start'});
   };
   $('#toggleSidePanel').onclick=()=>{collapsed=!collapsed;updateLayout();};
-  $('#saveHistory').onclick=$('#saveLocal').onclick=saveCurrent;
+  $('#saveLocal').onclick=saveCurrent;
   bindHistoryFiles();
   $('#copySyncId').onclick=copyCode;
   $('#loadHistory').onclick=loadCode;
-  $('#exportCsv').onclick=()=>downloadFile('csv','current');
-  $('#exportJson').onclick=()=>downloadFile('json','current');
   $('#columnSearch').oninput=columnList;
   $('#showCoreColumns').onclick=()=>{state.columns=[...views[view].initial.columns];columnList();render();};
   $('#showAllColumns').onclick=()=>{state.columns=fields.map(f=>f.key);columnList();render();};
