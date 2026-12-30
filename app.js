@@ -3471,6 +3471,9 @@ const definitions = [
   ['mirror_memory',9,'Mirror memory','外后视镜记忆'],
   ['sentry',4,'Sentry mode','哨兵模式'],
   ['pressure_display',7,'Tyre pressure display','胎压显示'],
+  ['vehicle_fridge',10,'Integrated fridge','车载冰箱'],
+  ['magnetic_mount',10,'Magnetic accessory mounts','可磁吸点位'],
+  ['powered_threaded_port',10,'Powered threaded mounts','螺纹供电接口'],
   ['flat_front',10,'Fold-flat front seats','前排座椅放平'],
   ['bev_heat_pump',10,'Heat pump on BEVs','纯电车型需热泵空调'],
   ['isofix',4,'ISOFIX anchors','ISOFIX 儿童座椅接口'],
@@ -3626,6 +3629,9 @@ const coreRules = [
   ['sentry_mode','sentry',1],
   ['tire_pressure_display','pressure_display',1],
   ['front_seat_flat','flat_front',2,'feature',null,false],
+  ['vehicle_fridge','vehicle_fridge',2,'feature',null,false],
+  ['magnetic_mount','magnetic_mount',2,'feature',null,false],
+  ['powered_threaded_port','powered_threaded_port',2,'feature',null,false],
   ['rain_sensor_wiper','rain_sensor',2],
   ['auto_headlight','auto_lights',2],
   ['bev_heat_pump','bev_heat_pump',2]
@@ -3638,8 +3644,9 @@ function requiredFilters(filters,dataset) {
   if (dataset!=='specs') return filters;
   return CarsCore.enforceRequired(filters,['remote_start'],()=>coreRule(coreByKey.get('remote_start')));
 }
+const availableEquipment=new Set(['remote_start','vehicle_fridge','magnetic_mount','powered_threaded_port']);
 function coreRule(c) {
-  if (c.key==='remote_start') return {op:'any',values:['Standard','Optional'],core:true};
+  if (availableEquipment.has(c.key)) return {op:'any',values:['Standard','Optional'],core:true};
   if (c.key==='city_noa') return {op:'any',values:['Standard','Optional','AU subscription (HW4 + OTA)'],core:true};
   if (c.kind === 'range') return {op:'range',min:c.values[0],max:c.values[1],core:true};
   return {op:'any',values:c.kind === 'choice' ? [...c.values] : ['Standard'],core:true};
@@ -3657,7 +3664,7 @@ const featureStates = new Map([
   ['Standard','standard'], ['Optional','optional'], ['Not fitted','absent']
 ]);
 function matchesCoreSelection(condition, values, choices) {
-  if (condition.key==='remote_start') {
+  if (availableEquipment.has(condition.key)) {
     return values.length>0 && values.every(v=>['Standard','Optional'].includes(v));
   }
   if (condition.kind === 'feature' && choices.length === 1 && choices[0] === 'Standard') {
@@ -3941,6 +3948,7 @@ const hierarchy = [
     ['Wheels & tyres','车轮与轮胎','tyre_mm profile_pct wheel_in spare_type alloy_wheels locking_wheel_nuts']]],
   ['Interior & comfort','内饰与舒适',[
     ['Climate control','空调与空气','bev_heat_pump dual_climate rear_climate rear_vents heated_wheel air_defog air_purifier air_quality_sensor outside_temp climate_zones third_vents manual_ac driver_only_air'],
+    ['Cabin accessories','内饰与便利','vehicle_fridge magnetic_mount powered_threaded_port'],
     ['Cabin & media','座舱与多媒体','hud wireless_charging carplay android dab connected_services apple_carplay android_auto premium_audio navigation speakers large_screen sports_pedals vanity_lights ambient_lights ota audio_controls voice_control radio front_usb_c rear_usb_c screen_in cluster_in lcd_cluster_in usb_a_count usb_c_count rear_reading_lights connect_included_years passenger_screen_in front_socket front_usb_a led_cabin footrest sliding_visors dual_wireless bluetooth_connect bt_multi user_profiles quiet_mode speed_volume active_sound soundscape shark_fin_antenna map_lamps panel_dimmer radio_data trip_computer usb_audio']]],
   ['Registrations','在册车辆',[
     ['Fleet composition','登记统计','built fuels registrations total']]]
@@ -4187,7 +4195,7 @@ function conditionItem(key) {
   toggle.onchange = () => update(key,toggle.checked ? (key === 'total' ? {op:'range',min:'1',max:''}
     : key==='exclude_rear' ? {core:true,op:'any',values:['Torsion beam']} : coreRule(c)) : null);
   const caption = part('label',c.kind==='range'?'center-range-label':'');
-  caption.append(toggle,key==='remote_start' ? bi('span',f.en+' (incl. optional)',f.zh+'（含选装）') : bi('span',f.en,f.zh));
+  caption.append(toggle,availableEquipment.has(key) ? bi('span',f.en+' (incl. optional)',f.zh+'（含选装）') : bi('span',f.en,f.zh));
   item.append(caption);
   if (c.kind==='range') bindRange(item,f,view==='specs');
   return item;
