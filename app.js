@@ -223,6 +223,43 @@ const CarsCore = (() => {
     return result;
   }
 
+  // Use one set per view for restoration, bulk removal and newly created controls.
+  function requiredFilterControls(required, {ruleFor, title}) {
+    const keys = new Set(required);
+    const isRequired = key => keys.has(key);
+    function relax(filters, requested) {
+      const drop = new Set(requested);
+      const entries = Object.entries(filters);
+      const kept = entries.filter(([key]) => isRequired(key) || !drop.has(key));
+      // Preserve identity so a blocked removal need not create an undo entry.
+      return kept.length === entries.length ? filters : Object.fromEntries(kept);
+    }
+    function lock(input, key) {
+      if (!isRequired(key)) return false;
+      input.disabled = true;
+      if (input.type === 'checkbox') input.checked = true;
+      if (title) {
+        input.title = title(key, true);
+        if (input.type !== 'checkbox') input.setAttribute('aria-label', input.title);
+      }
+      return true;
+    }
+    function tag(doc, key, caption, remove) {
+      const fixed = isRequired(key);
+      const node = doc.createElement(fixed ? 'span' : 'button');
+      if (fixed) {
+        node.className = 'required-filter';
+      } else {
+        node.type = 'button';
+        node.addEventListener('click', () => remove(key));
+      }
+      if (title) node.title = title(key, fixed);
+      caption(node, key, fixed);
+      return node;
+    }
+    return { isRequired, enforce: filters => enforceRequired(filters, keys, ruleFor), relax, lock, tag };
+  }
+
   function mergeSaved(existing, incoming, keyOf) {
     const merged = Array.from(existing), seen = new Set(merged.map(keyOf));
     for (const item of incoming) {
@@ -733,13 +770,44 @@ const CarsCore = (() => {
     head.setAttribute('data-measured', 'true');
   }
 
-  function renderRows(doc, body, rows, columns, { active, cell, progress, schedule }) {
+  // Only the last two header rows correspond to individual columns. Leave
+  // group spans and live filter inputs in place when applying a new plan.
+  function plannedCells(doc, body, columns, cell, {
+    plan, table, head, keyOf = column => column,
+    shouldScroll = (td, key, row, dense) => dense && td.childElementCount >= 3,
+  }) {
+    body.style.setProperty('--dense-scroll-max', plan.scrollCapPx + 'px');
+    body.style.setProperty('--dense-scroll-max-mobile', plan.scrollCapMobilePx + 'px');
+    table.classList.toggle('table-fit-content', plan.fitContent);
+    for (const line of Array.from(head.rows).slice(-2)) {
+      if (line.cells.length !== columns.length) continue;
+      columns.forEach((column, i) => setCellWidth(line.cells[i], plan.widths[keyOf(column)]));
+    }
+    return (row, column) => {
+      const td = cell(row, column);
+      const key = keyOf(column);
+      setCellWidth(td, plan.widths[key]);
+      const dense = plan.denseColumns.has(key);
+      if (dense) td.classList.add('col-dense-value');
+      if (shouldScroll(td, key, row, dense) && !td.querySelector('.dense-cell-scroll')) {
+        const box = doc.createElement('div');
+        box.className = 'dense-cell-scroll';
+        while (td.firstChild) box.appendChild(td.firstChild);
+        td.appendChild(box);
+      }
+      return td;
+    };
+  }
+
+  function renderRows(doc, body, rows, columns, { active, cell, progress, schedule, layout }) {
     if (!active()) return;
+    if (layout) cell = plannedCells(doc, body, columns, cell, layout);
     body.textContent = '';
     const size = Math.max(1, Math.min(100, Math.floor(1500 / Math.max(columns.length, 1))));
     let offset = 0;
     function batch() {
       if (!active()) return;
+      const start = offset;
       const end = Math.min(offset + size, rows.length);
       while (offset < end) {
         const tr = doc.createElement('tr');
@@ -750,6 +818,7 @@ const CarsCore = (() => {
       }
       const busy = offset < rows.length;
       body.setAttribute('aria-busy', String(busy));
+      if (layout) fitScrollBoxes(body, start);
       progress(offset, rows.length);
       if (busy && active()) schedule(batch);
     }
@@ -1582,7 +1651,7 @@ const CarsCore = (() => {
   return {
     delimitedCell, csvText, download, bindGrid, groupHeaders, measureHeader, renderRows,
     textPixels, quantile, packLines, columnSamples, compactColumn, tablePlan, setCellWidth, fitScrollBoxes,
-    filterPriority, enforceRequired, mergeSaved,
+    filterPriority, enforceRequired, requiredFilterControls, mergeSaved,
     pageWindow, renderPager, bindPager, bindSearch, renderSidebar, renderView, bindPanel,
     columnTree, renderHistory, renderSortEditor, placePopup,
     filterLayout, choiceControls, renderFilterGroups, mountCatalogue,
@@ -2183,6 +2252,118 @@ const groups = [
   ['Exterior & access','外观与进出'], ['Seats & climate','座椅与空调'], ['Cabin technology','座舱与多媒体']
 ];
 const definitions = [
+  ['cyclist_aeb',4,'Automatic braking for cyclists','骑行者自动紧急制动'],
+  ['rear_side_airbags',4,'Rear side airbags','后排侧气囊'],
+  ['whiplash_seats',4,'Whiplash-reducing front seats','前排防鞭打座椅'],
+  ['safety_pedal',4,'Intrusion-minimising brake pedal','防侵入式制动踏板'],
+  ['cruise_control',8,'Cruise control','巡航控制'],
+  ['traffic_sign',8,'Traffic sign recognition','交通标志识别'],
+  ['front_cross',8,'Front cross traffic alert','前方横向来车预警'],
+  ['intersection_assist',8,'Intersection collision avoidance','路口防碰撞辅助'],
+  ['split_three',10,'40:20:40 split rear seat','后排座椅 4:2:4 放倒'],
+  ['easy_entry',10,'Easy entry seating','座椅便捷进出'],
+  ['sunglass_storage',10,'Overhead sunglasses storage','顶置眼镜盒'],
+  ['cupholders',10,'Cup holders','杯架'],
+  ['adaptive_led',9,'Adaptive LED headlights','自适应 LED 大灯'],
+  ['convex_mirror',9,'Passenger side wide-angle mirror','副驾侧广角后视镜'],
+  ['tilt_reach',7,'Tilt and telescopic steering wheel','方向盘上下及前后调节'],
+  ['map_lamps',11,'Map reading lamps','地图阅读灯'],
+  ['panel_dimmer',11,'Instrument panel dimmer','仪表亮度调节'],
+  ['radio_data',11,'Radio Data System (RDS)','广播数据系统（RDS）'],
+  ['trip_computer',11,'Trip computer','行车电脑'],
+  ['usb_audio',11,'USB audio input','USB 音频输入'],
+  ['engine_oil_l',2,'Engine oil volume (L)','发动机机油量（升）',1],
+  ['coolant_l',2,'Coolant capacity (L)','冷却液容量（升）',1],
+  ['ac_7_hours',3,'0–100% on 7 kW AC (h)','7 千瓦交流 0–100% 充电时间（小时）',1],
+  ['child_anchors',4,'Child restraint anchorage points','儿童座椅固定点'],
+  ['powered_child_lock',4,'Power child locks','电动儿童锁'],
+  ['passenger_sensor',4,'Front passenger occupancy sensor','副驾乘员感应'],
+  ['three_point_all',4,'Three-point belts at all positions','全车三点式安全带'],
+  ['third_curtain',4,'Third-row curtain airbags','第三排侧气帘'],
+  ['e_call',4,'Emergency call system','紧急呼叫系统'],
+  ['speed_limiter',8,'Adjustable speed limiter','可调限速器'],
+  ['highway_assist',8,'Highway driving assist','高速公路驾驶辅助'],
+  ['lane_change_assist',8,'Lane change assist','变道辅助'],
+  ['nav_cruise',8,'Navigation-based cruise control','基于导航的巡航控制'],
+  ['stop_go',8,'Adaptive cruise with stop and go','自适应巡航跟停跟走'],
+  ['lead_departure',8,'Leading vehicle departure alert','前车起步提醒'],
+  ['ground_camera',8,'Ground view monitor','车底影像'],
+  ['fingerprint',9,'Fingerprint authentication','指纹认证'],
+  ['window_remote',9,'Remote window control','遥控车窗'],
+  ['remote_boot',9,'Remote tailgate release','遥控尾门开启'],
+  ['push_start',9,'Push-button start','一键启动'],
+  ['configurable_autolock',9,'Configurable automatic locking','可设置自动锁车'],
+  ['loaded_clearance_mm',6,'Ground clearance at full load (mm)','满载离地间隙（毫米）',1],
+  ['max_climb_deg',6,'Maximum climbing angle (°)','最大爬坡角（度）',1],
+  ['tub_opening_mm',6,'Load bed rear opening (mm)','货厢后开口宽度（毫米）',1],
+  ['tub_top_length_mm',6,'Load bed length at top (mm)','货厢上沿长度（毫米）',1],
+  ['towing_limit_kg',6,'Towing limit · braking unspecified (kg)','最大拖挂质量（制动条件未注明，千克）',1],
+  ['hands_free_boot',6,'Hands-free powered tailgate','感应式电动尾门'],
+  ['bedliner',6,'Load bed liner','货厢内衬'],
+  ['bed_lights',6,'Load bed lighting','货厢照明'],
+  ['rear_spoiler',6,'Rear spoiler','后扰流板'],
+  ['tow_electrics',6,'Towing electrical preparation','拖车电路预留'],
+  ['passenger_memory',10,'Front passenger seat memory','副驾座椅记忆'],
+  ['third_headroom_mm',10,'Third-row headroom (mm)','第三排头部空间（毫米）',1],
+  ['third_legroom_mm',10,'Third-row legroom (mm)','第三排腿部空间（毫米）',1],
+  ['third_shoulder_mm',10,'Third-row shoulder room (mm)','第三排肩部空间（毫米）',1],
+  ['driver_lumbar',10,'Driver lumbar adjustment','主驾腰部调节'],
+  ['driver_massage',10,'Driver massage','主驾按摩'],
+  ['passenger_massage',10,'Front passenger massage','副驾按摩'],
+  ['driver_relax',10,'Driver relaxation seat','主驾舒享座椅'],
+  ['relax_front',10,'Both front relaxation seats','前排双舒享座椅'],
+  ['legrest_driver',10,'Driver leg rest','主驾腿托'],
+  ['rear_recline',10,'Reclining second row','第二排靠背调节'],
+  ['rear_slide',10,'Sliding second row','第二排前后调节'],
+  ['reversible_seat',10,'Reversible second-row centre seat','第二排中间座椅可反向安装'],
+  ['rear_remote_fold',10,'Second-row remote fold release','第二排远端放倒开关'],
+  ['third_split',10,'Split-folding third row','第三排分比例放倒'],
+  ['rear_table',10,'Rear passenger table','后排小桌板'],
+  ['adjustable_headrests',10,'Height-adjustable headrests throughout','全车头枕高度可调'],
+  ['adjustable_floor',10,'Adjustable cargo floor','行李厢地板高度调节'],
+  ['underfloor_storage',10,'Underfloor luggage storage','行李厢地板下储物'],
+  ['cargo_hooks',10,'Luggage hooks','行李厢挂钩'],
+  ['cargo_net',10,'Luggage net','行李厢网兜'],
+  ['glovebox_light',10,'Glovebox lighting','手套箱照明'],
+  ['console_storage',10,'Centre console storage','中央控制台储物'],
+  ['door_pockets',10,'Door storage pockets','车门储物槽'],
+  ['front_tray',10,'Front storage tray','前排储物托盘'],
+  ['front_fog',9,'Front fog lights','前雾灯'],
+  ['puddle_lights',9,'Puddle lights','照地灯'],
+  ['headlight_wash',9,'Headlight washers','大灯清洗'],
+  ['welcome_lights',9,'Welcome lighting','迎宾灯光'],
+  ['high_stop_light',9,'High-mounted stop lamp','高位刹车灯'],
+  ['led_turn_lights',9,'LED indicators','LED 转向灯'],
+  ['sequential_turn',9,'Sequential indicators','流水转向灯'],
+  ['digital_mirror',9,'Digital rear-view mirror','流媒体内后视镜'],
+  ['mirror_reverse',9,'Exterior mirrors dip in reverse','倒车后视镜下翻'],
+  ['washer_warning',9,'Low washer fluid warning','玻璃水低液位提醒'],
+  ['window_pinch',9,'Anti-trap window protection','车窗防夹'],
+  ['rear_auto_windows',9,'One-touch rear windows','后排一键升降车窗'],
+  ['solar_rear_glass',9,'Solar control rear glass','后排隔热玻璃'],
+  ['front_diff_lock',7,'Front differential lock','前差速锁'],
+  ['brake_prefill',7,'Brake pre-fill','制动预充压'],
+  ['brake_pad_warning',7,'Brake pad wear indicator','刹车片磨损提醒'],
+  ['gradient_acceleration',7,'Gradient acceleration control','坡道加速控制'],
+  ['gradient_release',7,'Gradient release control','坡道起步制动释放控制'],
+  ['access_height',7,'Automatic access height','自动上下车高度调节'],
+  ['third_vents',10,'Third-row air vents','第三排空调出风口'],
+  ['manual_ac',10,'Manual air conditioning','手动空调'],
+  ['driver_only_air',10,'Driver-only climate mode','仅驾驶位空调模式'],
+  ['front_socket',11,'Front 12 V socket','前排 12 伏电源接口'],
+  ['front_usb_a',11,'Front USB-A port','前排 USB-A 接口'],
+  ['led_cabin',11,'LED interior lighting','LED 车内照明'],
+  ['footrest',11,'Driver footrest','主驾脚踏休息板'],
+  ['sliding_visors',11,'Sliding sun visors','可滑动遮阳板'],
+  ['dual_wireless',11,'Dual phone wireless charging','双手机无线充电'],
+  ['bluetooth_connect',11,'Bluetooth connectivity','蓝牙连接'],
+  ['bt_multi',11,'Bluetooth multi-connection','蓝牙多设备连接'],
+  ['user_profiles',11,'Personalised driver profiles','个性化用户档案'],
+  ['quiet_mode',11,'Quiet mode','安静模式'],
+  ['speed_volume',11,'Speed-sensitive volume','音量随车速调节'],
+  ['active_sound',11,'Active sound design','主动模拟声浪'],
+  ['soundscape',11,'Nature sounds','自然环境音效'],
+  ['shark_fin_antenna',11,'Shark fin antenna','鲨鱼鳍天线'],
   ['passenger_screen_in',11,'Passenger display (in)','副驾屏尺寸（英寸）',1],
   ['climate_zones',11,'Climate control zones','空调温区数',1],
   ['accel_160_s',2,'0–160 km/h (s)','0–160 公里/小时加速（秒）',1],
@@ -2941,29 +3122,29 @@ const hierarchy = [
   ['Powertrain','动力参数',[
     ['Acceleration','加速性能','accel_s accel_160_s accel_200_s accel_80_120_s'],['Range','续航里程','range_km test_cycle range_nedc_km range_wltp_km range_wltp_city_km'],
     ['Top speed','最高车速','top_kmh'],['Energy type','动力与能源','powertrain combustion_fuel hybrid_architecture mild_hybrid_v'],
-    ['Engine','发动机','displacement_cc cylinders engine_l turbo turbo_count power_hp bore_mm stroke_mm compression engine_kw torque_nm cylinder_layout valve_train valve_count fuel_injection engine_power_rpm_min engine_power_rpm_max engine_torque_rpm_min engine_torque_rpm_max engine_code'],
+    ['Engine','发动机','displacement_cc cylinders engine_l turbo turbo_count power_hp bore_mm stroke_mm compression engine_kw torque_nm cylinder_layout valve_train valve_count fuel_injection engine_power_rpm_min engine_power_rpm_max engine_torque_rpm_min engine_torque_rpm_max engine_code engine_oil_l coolant_l'],
     ['Motors & output','电机及系统功率','power_kw motor_type motor_count motor_kw motor_nm rear_motor_kw gross_kwh usable_kwh rear_motor_nm system_kw system_nm battery_kwh battery_v front_motor_kw front_motor_nm battery_type cell_format battery_mass_kg battery_ah aux_ah launch_kw launch_nm'],
     ['Efficiency','能耗与排放','fuel_l_100km urban_l extra_l tank_l co2 energy_kwh_100km min_ron emissions_standard fuel_charge_sustaining_l_100km fuel_low_charge_l_100km pass_noise_dba adblue_l engine_start_stop'],
-    ['Charging','充电','minutes window from_pct ac_kw dc_kw v2l to_pct charger_kw charger_v added_km charge ac_port dc_port port_location ac_single_kw dc_50_minutes dc_350_minutes battery_preheat scheduled_charging charge_indicator utility_mode v2l_kw v2l_socket v2l_adaptor dc_100_minutes dc_300_minutes ac_11_hours ac_22_hours dc_400v_minutes']]],
+    ['Charging','充电','minutes window from_pct ac_kw dc_kw v2l to_pct charger_kw charger_v added_km charge ac_port dc_port port_location ac_single_kw dc_50_minutes dc_350_minutes battery_preheat scheduled_charging charge_indicator utility_mode v2l_kw v2l_socket v2l_adaptor dc_100_minutes dc_300_minutes ac_11_hours ac_22_hours dc_400v_minutes ac_7_hours']]],
   ['Driver assistance','辅助/操控',[
-    ['Intelligent driving','智能驾驶','city_noa noa_status noa_system noa_monthly noa_sources noa_ai adaptive_cruise lane_keep lane_follow blind_assist blind_detect speed_assist fatigue_alert cabin_camera steering_vibration driver_monitoring driver_recognition lane_warning road_departure forward_warning rear_collision_monitor traffic_jam_assist offroad_cruise wade_sensor tow_assist steering_emergency'],
-    ['Safety & braking','安全与制动辅助','sentry pressure_display tpms pedestrian_aeb aeb abs esc multi_brake rear_cross reverse_brake exit_warning child_lock isofix front_airbags side_airbags curtain centre_airbag knee_airbag hill_start hill_descent trailer_stability vsm impact_unlock door_warning belt_warning_all seatbelt_adjust front_pretension side_impact_beams airbag_count seat_cushion_airbag ebd brake_assist emergency_stop_signal roll_stability traction_control cornering_brake rear_occupant_reminder'],
-    ['Parking','泊车辅助','parking_sensors side_sensors around_camera blind_camera rear_camera remote_park connected_camera event_camera front_sensors park_assist'],
+    ['Intelligent driving','智能驾驶','city_noa noa_status noa_system noa_monthly noa_sources noa_ai adaptive_cruise lane_keep lane_follow blind_assist blind_detect speed_assist fatigue_alert cabin_camera steering_vibration driver_monitoring driver_recognition lane_warning road_departure forward_warning rear_collision_monitor traffic_jam_assist offroad_cruise wade_sensor tow_assist steering_emergency speed_limiter highway_assist lane_change_assist nav_cruise stop_go lead_departure cruise_control traffic_sign front_cross intersection_assist'],
+    ['Safety & braking','安全与制动辅助','sentry pressure_display tpms pedestrian_aeb aeb abs esc multi_brake rear_cross reverse_brake exit_warning child_lock isofix front_airbags side_airbags curtain centre_airbag knee_airbag hill_start hill_descent trailer_stability vsm impact_unlock door_warning belt_warning_all seatbelt_adjust front_pretension side_impact_beams airbag_count seat_cushion_airbag ebd brake_assist emergency_stop_signal roll_stability traction_control cornering_brake rear_occupant_reminder child_anchors powered_child_lock passenger_sensor three_point_all third_curtain e_call cyclist_aeb rear_side_airbags whiplash_seats safety_pedal'],
+    ['Parking','泊车辅助','parking_sensors side_sensors around_camera blind_camera rear_camera remote_park connected_camera event_camera front_sensors park_assist ground_camera'],
     ['Crash testing','碰撞测试','rating stars rating_year van_score safety ancap_status ancap_scope ancap_period ancap_result']]],
   ['Exterior & security','外部/防盗',[
-    ['Remote access','远程 / 钥匙','remote_start remote_climate app_control phone_key mobile_key smart_key remote_lock keyless_entry key_types speed_lock immobiliser alarm intrusion_sensor walk_away_lock flush_handles remote_lights_horn vehicle_locator geofence_alert'],
-    ['Body & equipment','车身与外部配置','length_mm height_mm kerb_kg drag_cd drag_cd_digital width_mm wheelbase_mm clearance_mm tare_kg min_kerb_kg max_kerb_kg reported_mass_kg gvm_kg braked_kg unbraked_kg powered_boot sliding_doors sunroof roof_glass front_track_mm rear_track_mm unladen_clearance_mm wading_mm approach_deg departure_deg breakover_deg payload_kg gcm_kg front_gawr_kg rear_gawr_kg towball_kg roof_rails roof_load_kg tub_length_mm tub_width_mm tub_depth_mm doors unladen_kg unladen_din_kg unladen_eu_kg width_mirrors_mm width_folded_mm front_overhang_mm rear_overhang_mm max_payload_kg static_roof_kg']]],
+    ['Remote access','远程 / 钥匙','remote_start remote_climate app_control phone_key mobile_key smart_key remote_lock keyless_entry key_types speed_lock immobiliser alarm intrusion_sensor walk_away_lock flush_handles remote_lights_horn vehicle_locator geofence_alert fingerprint window_remote remote_boot push_start configurable_autolock'],
+    ['Body & equipment','车身与外部配置','length_mm height_mm kerb_kg drag_cd drag_cd_digital width_mm wheelbase_mm clearance_mm tare_kg min_kerb_kg max_kerb_kg reported_mass_kg gvm_kg braked_kg unbraked_kg powered_boot sliding_doors sunroof roof_glass front_track_mm rear_track_mm unladen_clearance_mm wading_mm approach_deg departure_deg breakover_deg payload_kg gcm_kg front_gawr_kg rear_gawr_kg towball_kg roof_rails roof_load_kg tub_length_mm tub_width_mm tub_depth_mm doors unladen_kg unladen_din_kg unladen_eu_kg width_mirrors_mm width_folded_mm front_overhang_mm rear_overhang_mm max_payload_kg static_roof_kg loaded_clearance_mm max_climb_deg tub_opening_mm tub_top_length_mm towing_limit_kg hands_free_boot bedliner bed_lights rear_spoiler tow_electrics']]],
   ['Seats','座椅',[
-    ['Seat memory','座椅记忆','driver_memory'],['Seats & space','座椅与空间','flat_front driver_electric passenger_electric power_seat heated_seats ventilated_seats massage_seats heated_front heated_rear cooled_front boot_l boot_five_l boot_folded_l boot_method frunk_l split_rear second_armrest storage_armrest seat_pockets boot_folded_window_l front_headroom_mm rear_headroom_mm front_legroom_mm rear_legroom_mm front_shoulder_mm rear_shoulder_mm front_hip_mm rear_hip_mm cargo_cover cargo_partition cargo_socket cargo_light cargo_tie_downs lockable_glovebox load_length_front_mm load_length_rear_mm load_height_mm load_width_mm load_arch_width_mm load_sill_mm boot_upper_mm boot_middle_mm boot_lower_mm']]],
-  ['Lighting','灯光',[['Exterior lights','灯光功能','auto_lights high_beam day_lights led_headlights fog_led turn_mirrors follow_home led_tail_lights rear_fog headlamp_level steering_responsive_headlights one_touch_signal matrix_headlights']]],
+    ['Seat memory','座椅记忆','driver_memory passenger_memory'],['Seats & space','座椅与空间','flat_front driver_electric passenger_electric power_seat heated_seats ventilated_seats massage_seats heated_front heated_rear cooled_front boot_l boot_five_l boot_folded_l boot_method frunk_l split_rear second_armrest storage_armrest seat_pockets boot_folded_window_l front_headroom_mm rear_headroom_mm front_legroom_mm rear_legroom_mm front_shoulder_mm rear_shoulder_mm front_hip_mm rear_hip_mm cargo_cover cargo_partition cargo_socket cargo_light cargo_tie_downs lockable_glovebox load_length_front_mm load_length_rear_mm load_height_mm load_width_mm load_arch_width_mm load_sill_mm boot_upper_mm boot_middle_mm boot_lower_mm third_headroom_mm third_legroom_mm third_shoulder_mm driver_lumbar driver_massage passenger_massage driver_relax relax_front legrest_driver rear_recline rear_slide reversible_seat rear_remote_fold third_split rear_table adjustable_headrests adjustable_floor underfloor_storage cargo_hooks cargo_net glovebox_light console_storage door_pockets front_tray split_three easy_entry sunglass_storage cupholders']]],
+  ['Lighting','灯光',[['Exterior lights','灯光功能','auto_lights high_beam day_lights led_headlights fog_led turn_mirrors follow_home led_tail_lights rear_fog headlamp_level steering_responsive_headlights one_touch_signal matrix_headlights front_fog puddle_lights headlight_wash welcome_lights high_stop_light led_turn_lights sequential_turn adaptive_led']]],
   ['Glass & mirrors','玻璃/视镜',[
-    ['Mirrors','后视镜','mirror_memory heated_mirror dimming_mirror folding_mirrors driver_mirror_dimming electric_mirrors'],['Wipers','雨刷','rain_sensor rear_wiper winter_wipers'],['Glazing','车窗','privacy_glass sun_blinds power_windows front_auto_windows acoustic_windscreen solar_front_glass rear_defrost heated_windscreen']]],
+    ['Mirrors','后视镜','mirror_memory heated_mirror dimming_mirror folding_mirrors driver_mirror_dimming electric_mirrors digital_mirror mirror_reverse convex_mirror'],['Wipers','雨刷','rain_sensor rear_wiper winter_wipers washer_warning'],['Glazing','车窗','privacy_glass sun_blinds power_windows front_auto_windows acoustic_windscreen solar_front_glass rear_defrost heated_windscreen window_pinch rear_auto_windows solar_rear_glass']]],
   ['Chassis','底盘与操控',[
-    ['Driving & braking','行驶与制动','drivetrain rear_steer turn_radius_m transmission front_axle rear_axle front_disc rear_disc tow_hitch parking_brake auto_hold gear_count final_drive_ratio reverse_ratio steering_assist steering_turns front_brake_type rear_brake_type brake_by_wire shift_wire shift_paddles regen_paddles smart_regen single_pedal adaptive_damping air_suspension dual_range low_range_ratio low_traction_launch power_steering_column gear_1_ratio gear_2_ratio gear_3_ratio gear_4_ratio gear_5_ratio gear_6_ratio steering_ratio front_disc_thickness_mm rear_disc_thickness_mm gear_7_ratio gear_8_ratio drive_modes progressive_steering rear_diff_lock electronic_diff_lock trailer_brake_controller'],
+    ['Driving & braking','行驶与制动','drivetrain rear_steer turn_radius_m transmission front_axle rear_axle front_disc rear_disc tow_hitch parking_brake auto_hold gear_count final_drive_ratio reverse_ratio steering_assist steering_turns front_brake_type rear_brake_type brake_by_wire shift_wire shift_paddles regen_paddles smart_regen single_pedal adaptive_damping air_suspension dual_range low_range_ratio low_traction_launch power_steering_column gear_1_ratio gear_2_ratio gear_3_ratio gear_4_ratio gear_5_ratio gear_6_ratio steering_ratio front_disc_thickness_mm rear_disc_thickness_mm gear_7_ratio gear_8_ratio drive_modes progressive_steering rear_diff_lock electronic_diff_lock trailer_brake_controller front_diff_lock brake_prefill brake_pad_warning gradient_acceleration gradient_release access_height tilt_reach'],
     ['Wheels & tyres','车轮与轮胎','tyre_mm profile_pct wheel_in spare_type alloy_wheels locking_wheel_nuts']]],
   ['Interior & comfort','内饰与舒适',[
-    ['Climate control','空调与空气','bev_heat_pump dual_climate rear_climate rear_vents heated_wheel air_defog air_purifier air_quality_sensor outside_temp climate_zones'],
-    ['Cabin & media','座舱与多媒体','hud wireless_charging carplay android dab connected_services apple_carplay android_auto premium_audio navigation speakers large_screen sports_pedals vanity_lights ambient_lights ota audio_controls voice_control radio front_usb_c rear_usb_c screen_in cluster_in lcd_cluster_in usb_a_count usb_c_count rear_reading_lights connect_included_years passenger_screen_in']]],
+    ['Climate control','空调与空气','bev_heat_pump dual_climate rear_climate rear_vents heated_wheel air_defog air_purifier air_quality_sensor outside_temp climate_zones third_vents manual_ac driver_only_air'],
+    ['Cabin & media','座舱与多媒体','hud wireless_charging carplay android dab connected_services apple_carplay android_auto premium_audio navigation speakers large_screen sports_pedals vanity_lights ambient_lights ota audio_controls voice_control radio front_usb_c rear_usb_c screen_in cluster_in lcd_cluster_in usb_a_count usb_c_count rear_reading_lights connect_included_years passenger_screen_in front_socket front_usb_a led_cabin footrest sliding_visors dual_wireless bluetooth_connect bt_multi user_profiles quiet_mode speed_volume active_sound soundscape shark_fin_antenna map_lamps panel_dimmer radio_data trip_computer usb_audio']]],
   ['Registrations','在册车辆',[
     ['Fleet composition','登记统计','built fuels registrations total']]]
 ];
