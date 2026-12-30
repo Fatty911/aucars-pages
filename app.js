@@ -3009,7 +3009,8 @@ function title(row) {
 function names(row) {
   const en = title(row) + (row.model_year ? ' (' + row.model_year + ')' : '');
   const make = brands[row.make.toUpperCase()];
-  if (!make) return [en];
+  // Keep the translation slot when callers spread names before the click handler.
+  if (!make) return [en, undefined];
   const zh = en.toLowerCase().startsWith(row.make.toLowerCase())
     ? make + ' ' + en.slice(row.make.length).trim() : make + ' ' + en;
   return [en,lang === 'zh' ? zh : make + ' ' + row.model];
