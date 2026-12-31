@@ -3964,7 +3964,7 @@ Object.assign(byKey,exclusions);
 const coreRules = [
   ['energy_type','powertrain',0,'choice',['BEV']],
   ['vehicle_length','length_mm',0,'range',['','5000'],false],
-  ['vehicle_height','height_mm',0,'range',['','1500']],
+  ['vehicle_height','height_mm',0,'range',['','1600']],
   ['curb_weight','kerb_kg',0,'range',['','2200']],
   ['msrp','msrp',0,'range',['','70000']],
   ['zero_to_hundred','accel_s',0,'range',['0','7']],
