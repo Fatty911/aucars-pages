@@ -6,9 +6,9 @@
   <title>AU Cars · Australian car specs and registrations · 澳洲汽车参数与登记</title>
   <meta name="description" content="Compare Australian car dimensions, engines, economy, comfort and driver assistance across petrol, diesel, hybrid and electric cars. 澳洲汽车参数与配置筛选。">
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=23">
-  <script defer src="app.js?v=37"></script>
-  <meta name="au-catalogue" content="20261217T021740Z 9717618 cdca2441da33ab618104cf5777a5d08a641f86604d0542385a89d072a2250414">
+  <link rel="stylesheet" href="styles.css?v=24">
+  <script defer src="app.js?v=38"></script>
+  <meta name="au-catalogue" content="20261217T021740Z 9717623 fe99b0ac5c22387ddc6eb5792350dd64d8620f9c99b755416e29eed4142174e8">
 </head>
 <body>
 <div class="app-shell">
@@ -35,7 +35,6 @@
     <div id="factStats">
       <span id="status" role="status"></span>
       <span id="auditStats"></span>
-      <button class="link-button" id="clear" data-ui="Clear comparison|清空对比" hidden></button>
       <a href="#sources" data-ui="Sources|数据来源"></a>
     </div>
     <details id="catalogueEvidence" hidden></details>
@@ -69,11 +68,6 @@
       <p data-ui="Each default is checked separately. A confirmed absence is known. Matched AU grades count towards the supplying portal. Overseas-only values remain missing. Sources may overlap.|逐项判断是否达到默认要求。明确未配备也计为已知。同款关联计入提供参数的澳洲来源。仅海外有值仍算缺失。各来源可重叠。"></p>
       <div class="coverage-scroll"><table id="coverageTable"></table></div>
     </details>
-    <section id="comparison" hidden aria-labelledby="comparison-title">
-      <h2 id="comparison-title" data-ui="Selected variants|已选车型"></h2>
-      <a hidden id="urbanCompare" target="_blank" rel="noopener noreferrer" data-ui="Compare these models on AI.Cars|在 AI.Cars 对比这些车系"></a>
-      <div class="scroll"><table id="compare-table" aria-labelledby="comparison-title"></table></div>
-    </section>
     <section class="center-region" id="filterCenter">
       <div class="center-filters">
         <template id="catalogueConditions">
